@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #faf6f0;
+  --bg-elevated: #ffffff;
+  --bg-soft: #f2ebe0;
+  --border: #e5d9c6;
+  --text: #2c2017;
+  --text-muted: #766151;
+  --accent: #d96b27;
+  --accent-hover: #c45919;
+  --accent-soft: #f9e8da;
+  --gold: #c79438;
+  --sage: #4a7856;
+  --sage-soft: #e6f0e8;
+  --danger: #b5453a;
+  --shadow: 0 10px 30px -12px rgba(44, 32, 23, 0.12);
+}
+
+:root[data-theme="dark"] {
+  --bg: #14100d;
+  --bg-elevated: #1e1814;
+  --bg-soft: #28201a;
+  --border: #3a2e25;
+  --text: #f5ede3;
+  --text-muted: #b09d8d;
+  --accent: #e88240;
+  --accent-hover: #f09559;
+  --accent-soft: #362216;
+  --gold: #e0ad52;
+  --sage: #6fa67d;
+  --sage-soft: #1d2f22;
+  --danger: #d96c61;
+  --shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.55);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  background: radial-gradient(circle at 50% 0%, var(--accent-soft) 0%, var(--bg) 52%);
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  transition: background-color 0.25s ease, color 0.25s ease;
+  overscroll-behavior-y: none;
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-x {
+  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, env(safe-area-inset-right, 0px));
+}
+
+.font-serif-display {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes ripple-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+}
+
+.animate-ripple {
+  animation: ripple-ring 0.65s ease-out forwards;
+}
+
+@keyframes float-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-float-in {
+  animation: float-in 0.3s ease-out both;
+}
+
+@keyframes soft-pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+.animate-soft-pulse {
+  animation: soft-pulse 0.32s ease-out;
+}

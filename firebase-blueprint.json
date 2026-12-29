@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "Profile": {
+      "title": "User Profile and Preferences",
+      "description": "Per-user japa goals, mantra presets, audio/haptic toggles, and reminder notification settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner.",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "maxLength": 100
+        },
+        "dailyGoal": {
+          "type": "integer",
+          "description": "Daily target bead count.",
+          "minimum": 1,
+          "maximum": 108000
+        },
+        "beadsPerMala": {
+          "type": "integer",
+          "description": "Number of beads in one mala cycle (typically 108).",
+          "minimum": 1,
+          "maximum": 1008
+        },
+        "activeMantra": {
+          "type": "string",
+          "description": "Currently selected mantra text.",
+          "maxLength": 120
+        },
+        "customMantras": {
+          "type": "array",
+          "description": "User-saved custom mantras (up to 20).",
+          "items": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "maxItems": 20
+        },
+        "soundEnabled": {
+          "type": "boolean",
+          "description": "Whether gentle bead/chime audio is enabled."
+        },
+        "hapticsEnabled": {
+          "type": "boolean",
+          "description": "Whether device vibration feedback is enabled."
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether browser reminder notifications are enabled."
+        },
+        "reminderTime": {
+          "type": "string",
+          "description": "Daily reminder time in 24-hour HH:MM format.",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "reminderMessage": {
+          "type": "string",
+          "description": "Custom reminder notification body text.",
+          "maxLength": 160
+        },
+        "notifyGoalComplete": {
+          "type": "boolean",
+          "description": "Whether to notify when the daily goal is met."
+        },
+        "notifyMalaComplete": {
+          "type": "boolean",
+          "description": "Whether to notify when a mala cycle is completed."
+        },
+        "notifyStreakMilestone": {
+          "type": "boolean",
+          "description": "Whether to notify on streak milestones."
+        },
+        "lastNotifiedDate": {
+          "type": "string",
+          "description": "Local YYYY-MM-DD date of the last daily reminder sent, or empty string.",
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 timestamp of the last update.",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "dailyGoal",
+        "beadsPerMala",
+        "activeMantra",
+        "customMantras",
+        "soundEnabled",
+        "hapticsEnabled",
+        "notificationsEnabled",
+        "reminderTime",
+        "reminderMessage",
+        "notifyGoalComplete",
+        "notifyMalaComplete",
+        "notifyStreakMilestone",
+        "lastNotifiedDate",
+        "updatedAt"
+      ]
+    },
+    "DailyLog": {
+      "title": "Daily Japa Log",
+      "description": "Per-user japa count and daily goal achievement for a single local calendar date.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the log owner.",
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "description": "Local calendar date in YYYY-MM-DD format.",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Total beads chanted on this date.",
+          "minimum": 0,
+          "maximum": 108000
+        },
+        "malas": {
+          "type": "integer",
+          "description": "Completed malas on this date.",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "goal": {
+          "type": "integer",
+          "description": "Daily bead goal active for this date.",
+          "minimum": 1,
+          "maximum": 108000
+        },
+        "goalMet": {
+          "type": "boolean",
+          "description": "Whether count met or exceeded goal on this date."
+        },
+        "mantra": {
+          "type": "string",
+          "description": "Primary mantra chanted on this date.",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 timestamp of the last update.",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "count",
+        "malas",
+        "goal",
+        "goalMet",
+        "mantra",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": "Profile",
+      "description": "Owner-only user goals, preferences, custom mantras, and reminder settings."
+    },
+    "/dailyLogs/{logId}": {
+      "schema": "DailyLog",
+      "description": "Owner-only daily japa counts and goal completion records keyed by {uid}_{YYYY-MM-DD}."
+    }
+  }
+}

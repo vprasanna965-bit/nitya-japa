@@ -1,0 +1,232 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection profiles (ID: {userId} == Firebase Auth UID):
+//   - ownerId: string (required, immutable, equals userId & request.auth.uid, size 1..128)
+//   - displayName: string (required, size 1..100)
+//   - dailyGoal: int (required, 1..108000)
+//   - beadsPerMala: int (required, 1..1008)
+//   - activeMantra: string (required, size 1..120)
+//   - customMantras: list<string> (required, max 20 unique items, each string size 1..120)
+//   - soundEnabled: bool (required)
+//   - hapticsEnabled: bool (required)
+//   - notificationsEnabled: bool (required)
+//   - reminderTime: string (required, HH:MM 24-hour format)
+//   - reminderMessage: string (required, size 0..160)
+//   - notifyGoalComplete: bool (required)
+//   - notifyMalaComplete: bool (required)
+//   - notifyStreakMilestone: bool (required)
+//   - lastNotifiedDate: string (required, empty string or valid YYYY-MM-DD)
+//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..40)
+//
+// Collection dailyLogs (ID: {userId}_{YYYY-MM-DD}):
+//   - ownerId: string (required, immutable, equals request.auth.uid, size 1..128)
+//   - date: string (required, immutable, valid YYYY-MM-DD)
+//   - count: int (required, 0..108000)
+//   - malas: int (required, 0..1000, must satisfy malas <= count)
+//   - goal: int (required, 1..108000)
+//   - goalMet: bool (required, must equal count >= goal)
+//   - mantra: string (required, size 1..120)
+//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..40)
+//
+// Access Matrix:
+//   - profiles/{userId}:
+//       get, delete: owner only (request.auth.uid == userId)
+//       list: denied
+//       create: owner only, ownerId == userId, valid schema
+//       update: owner only, ownerId immutable, valid schema
+//   - dailyLogs/{logId}:
+//       get, list, delete: owner only (resource.data.ownerId == request.auth.uid)
+//       create: authenticated owner only, logId == uid + '_' + date, valid schema
+//       update: owner only, ownerId & date immutable, valid schema
+//   - All other paths: denied
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidDateKey(val) {
+      return val is string
+        && val.size() == 10
+        && val.matches("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$");
+    }
+
+    function isValidIsoTimestamp(val) {
+      return val is string
+        && val.size() >= 20
+        && val.size() <= 40
+        && val.matches("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d([.]\\d{1,9})?Z$");
+    }
+
+    function isValidMantraItem(list, idx) {
+      return list.size() <= idx
+        || (list[idx] is string && list[idx].size() >= 1 && list[idx].size() <= 120);
+    }
+
+    function areMantrasValidPartA(list) {
+      return isValidMantraItem(list, 0)
+        && isValidMantraItem(list, 1)
+        && isValidMantraItem(list, 2)
+        && isValidMantraItem(list, 3)
+        && isValidMantraItem(list, 4)
+        && isValidMantraItem(list, 5)
+        && isValidMantraItem(list, 6)
+        && isValidMantraItem(list, 7)
+        && isValidMantraItem(list, 8)
+        && isValidMantraItem(list, 9);
+    }
+
+    function areMantrasValidPartB(list) {
+      return isValidMantraItem(list, 10)
+        && isValidMantraItem(list, 11)
+        && isValidMantraItem(list, 12)
+        && isValidMantraItem(list, 13)
+        && isValidMantraItem(list, 14)
+        && isValidMantraItem(list, 15)
+        && isValidMantraItem(list, 16)
+        && isValidMantraItem(list, 17)
+        && isValidMantraItem(list, 18)
+        && isValidMantraItem(list, 19);
+    }
+
+    function isValidCustomMantras(list) {
+      return list is list
+        && list.size() <= 20
+        && list.size() == list.toSet().size()
+        && areMantrasValidPartA(list)
+        && areMantrasValidPartB(list);
+    }
+
+    function isValidProfile(data) {
+      return hasRequiredFields([
+          'ownerId',
+          'displayName',
+          'dailyGoal',
+          'beadsPerMala',
+          'activeMantra',
+          'customMantras',
+          'soundEnabled',
+          'hapticsEnabled',
+          'notificationsEnabled',
+          'reminderTime',
+          'reminderMessage',
+          'notifyGoalComplete',
+          'notifyMalaComplete',
+          'notifyStreakMilestone',
+          'lastNotifiedDate',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId',
+          'displayName',
+          'dailyGoal',
+          'beadsPerMala',
+          'activeMantra',
+          'customMantras',
+          'soundEnabled',
+          'hapticsEnabled',
+          'notificationsEnabled',
+          'reminderTime',
+          'reminderMessage',
+          'notifyGoalComplete',
+          'notifyMalaComplete',
+          'notifyStreakMilestone',
+          'lastNotifiedDate',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.dailyGoal is int && data.dailyGoal >= 1 && data.dailyGoal <= 108000
+        && data.beadsPerMala is int && data.beadsPerMala >= 1 && data.beadsPerMala <= 1008
+        && data.activeMantra is string && data.activeMantra.size() >= 1 && data.activeMantra.size() <= 120
+        && isValidCustomMantras(data.customMantras)
+        && data.soundEnabled is bool
+        && data.hapticsEnabled is bool
+        && data.notificationsEnabled is bool
+        && data.reminderTime is string && data.reminderTime.matches("^([01]\\d|2[0-3]):[0-5]\\d$")
+        && data.reminderMessage is string && data.reminderMessage.size() <= 160
+        && data.notifyGoalComplete is bool
+        && data.notifyMalaComplete is bool
+        && data.notifyStreakMilestone is bool
+        && data.lastNotifiedDate is string && (data.lastNotifiedDate == '' || isValidDateKey(data.lastNotifiedDate))
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidDailyLog(data) {
+      return hasRequiredFields([
+          'ownerId',
+          'date',
+          'count',
+          'malas',
+          'goal',
+          'goalMet',
+          'mantra',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId',
+          'date',
+          'count',
+          'malas',
+          'goal',
+          'goalMet',
+          'mantra',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && isValidDateKey(data.date)
+        && data.count is int && data.count >= 0 && data.count <= 108000
+        && data.malas is int && data.malas >= 0 && data.malas <= 1000 && data.malas <= data.count
+        && data.goal is int && data.goal >= 1 && data.goal <= 108000
+        && data.goalMet is bool && data.goalMet == (data.count >= data.goal)
+        && data.mantra is string && data.mantra.size() >= 1 && data.mantra.size() <= 120
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    match /profiles/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && request.resource.data.ownerId == userId
+        && isValidProfile(request.resource.data);
+      allow update: if isOwner(userId)
+        && isValidProfile(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId']);
+    }
+
+    match /dailyLogs/{logId} {
+      allow get, list, delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidDailyLog(request.resource.data)
+        && logId == request.auth.uid + '_' + request.resource.data.date;
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidDailyLog(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'date']);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
