@@ -37,3 +37,9 @@ You can install Nitya Japa directly from [https://nitya-japa.cloud.run](https://
 ## License
 
 MIT
+
+## Screenshots
+
+| Chant | Progress | Mantras (Dark) | Reminders (Dark) |
+| :---: | :---: | :---: | :---: |
+| ![Chant](https://raw.githubusercontent.com/vprasanna965-bit/nitya-japa/main/screenshots/chant.png) | ![Progress](https://raw.githubusercontent.com/vprasanna965-bit/nitya-japa/main/screenshots/progress.png) | ![Mantras](https://raw.githubusercontent.com/vprasanna965-bit/nitya-japa/main/screenshots/mantras-dark.png) | ![Reminders](https://raw.githubusercontent.com/vprasanna965-bit/nitya-japa/main/screenshots/reminders-dark.png) |
