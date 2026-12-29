@@ -39,19 +39,25 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-html,
+html {
+  margin: 0;
+  padding: 0;
+  height: auto;
+  min-height: 100%;
+  background-color: var(--bg);
+}
+
 body {
   margin: 0;
   padding: 0;
-  min-height: 100%;
+  height: auto;
   min-height: 100dvh;
-  overflow-x: hidden;
   background: radial-gradient(circle at 50% 0%, var(--accent-soft) 0%, var(--bg) 52%);
   background-color: var(--bg);
   color: var(--text);
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   transition: background-color 0.25s ease, color 0.25s ease;
-  overscroll-behavior-y: none;
+  -webkit-overflow-scrolling: touch;
 }
 
 button,
@@ -71,6 +77,16 @@ a,
 .safe-x {
   padding-left: max(1rem, env(safe-area-inset-left, 0px));
   padding-right: max(1rem, env(safe-area-inset-right, 0px));
+}
+
+.main-safe-pb {
+  padding-bottom: max(7rem, calc(5.5rem + env(safe-area-inset-bottom, 0px)));
+}
+
+@media (min-width: 640px) {
+  .main-safe-pb {
+    padding-bottom: 3.5rem;
+  }
 }
 
 .font-serif-display {

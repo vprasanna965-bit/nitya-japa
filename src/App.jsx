@@ -711,7 +711,7 @@ export default function App() {
   const remaining = Math.max(0, profile.dailyGoal - todayCount);
 
   return (
-    <div className="min-h-[100dvh] flex flex-col">
+    <div className="min-h-[100dvh] flex flex-col overflow-x-clip">
       {/* Header */}
       <header
         className="sticky top-0 z-30 backdrop-blur-md safe-top"
@@ -825,7 +825,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-5xl w-full mx-auto safe-x pt-4 sm:pt-6 pb-24 sm:pb-14">
+      <main className="flex-1 max-w-5xl w-full mx-auto safe-x pt-4 sm:pt-6 main-safe-pb">
         {/* Offline status notice */}
         {!isOnline && (
           <div
