@@ -319,51 +319,70 @@ export default function ProgressView({
           </span>
         </div>
 
-        <div className="relative h-40 flex items-end justify-between gap-1 sm:gap-1.5 pt-4 pb-1">
-          {/* Goal threshold line */}
-          <div
-            className="absolute left-0 right-0 border-t border-dashed pointer-events-none"
-            style={{
-              bottom: `calc(${Math.min(100, (profile.dailyGoal / maxBar) * 100)}% + 22px)`,
-              borderColor: 'var(--gold)',
-              opacity: 0.7,
-            }}
-          />
+        <div className="space-y-2">
+          {/* Bar plot area with exact goal threshold line */}
+          <div className="relative h-32 flex items-end justify-between gap-1 sm:gap-1.5">
+            <div
+              className="absolute left-0 right-0 border-t border-dashed pointer-events-none"
+              style={{
+                bottom: `${Math.min(100, (profile.dailyGoal / maxBar) * 100)}%`,
+                borderColor: 'var(--gold)',
+                opacity: 0.75,
+              }}
+            />
 
-          {last14Dates.map((d) => {
-            const log = logsByDate[d];
-            const count = log?.count || 0;
-            const heightPct = maxBar > 0 ? Math.max(count > 0 ? 6 : 2, Math.round((count / maxBar) * 100)) : 2;
-            const met = log?.goalMet && count > 0;
-            const isToday = d === todayKey;
+            {last14Dates.map((d) => {
+              const log = logsByDate[d];
+              const count = log?.count || 0;
+              const heightPct = maxBar > 0 ? Math.max(count > 0 ? 8 : 3, Math.round((count / maxBar) * 100)) : 3;
+              const met = log?.goalMet && count > 0;
+              const isToday = d === todayKey;
 
-            return (
-              <div key={d} className="flex-1 flex flex-col items-center h-full justify-end group" title={`${formatShortDate(d)}: ${count} beads${met ? ' (Goal met)' : ''}`}>
-                <div className="w-full flex-1 flex items-end justify-center pb-1">
+              return (
+                <div
+                  key={d}
+                  className="flex-1 h-full flex items-end justify-center"
+                  title={`${formatShortDate(d)}: ${count} beads${met ? ' (Goal met)' : ''}`}
+                >
                   <div
                     className="w-full max-w-[20px] rounded-t-md transition-all duration-300"
                     style={{
                       height: `${heightPct}%`,
                       background:
                         count === 0
-                          ? 'var(--bg-soft)'
+                          ? isToday
+                            ? 'var(--accent)'
+                            : 'var(--bg-soft)'
                           : met
                             ? 'var(--sage)'
                             : 'var(--accent)',
-                      outline: isToday ? '2px solid var(--text)' : 'none',
-                      outlineOffset: '1px',
+                      opacity: count === 0 && isToday ? 0.5 : 1,
                     }}
                   />
                 </div>
-                <span
-                  className="text-[10px] leading-none mt-1 tabular-nums"
-                  style={{ color: isToday ? 'var(--text)' : 'var(--text-muted)', fontWeight: isToday ? 700 : 400 }}
-                >
-                  {formatWeekdayShort(d).slice(0, 1)}
-                </span>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+
+          {/* Weekday labels row */}
+          <div className="flex items-center justify-between gap-1 sm:gap-1.5">
+            {last14Dates.map((d) => {
+              const isToday = d === todayKey;
+              return (
+                <div key={d} className="flex-1 text-center">
+                  <span
+                    className="text-[10px] leading-none tabular-nums inline-block"
+                    style={{
+                      color: isToday ? 'var(--accent)' : 'var(--text-muted)',
+                      fontWeight: isToday ? 700 : 400,
+                    }}
+                  >
+                    {formatWeekdayShort(d).slice(0, 1)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
 

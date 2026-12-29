@@ -290,6 +290,35 @@ export default function RemindersView({
         </div>
       </div>
       </div>
+
+      {/* App Version & Manual Refresh */}
+      <div
+        className="rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs"
+        style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-muted)' }}
+      >
+        <span>Nitya Japa · v1.2</span>
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              if ('caches' in window) {
+                const keys = await caches.keys();
+                await Promise.all(keys.filter((k) => k.startsWith('nitya-japa-')).map((k) => caches.delete(k)));
+              }
+              if ('serviceWorker' in navigator) {
+                const regs = await navigator.serviceWorker.getRegistrations();
+                await Promise.all(regs.map((r) => r.update().catch(() => {})));
+              }
+            } finally {
+              window.location.reload();
+            }
+          }}
+          className="px-3 py-1.5 rounded-full font-semibold cursor-pointer"
+          style={{ background: 'var(--bg-soft)', color: 'var(--text)' }}
+        >
+          Refresh app
+        </button>
+      </div>
     </div>
   );
 }
