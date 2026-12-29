@@ -17,7 +17,13 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_URLS.map((url) =>
+            cache.add(new Request(url, { cache: 'reload' })).catch(() => {})
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -48,21 +54,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept cross-origin Auth/Firestore/Google APIs or backend health checks
+  // Never intercept cross-origin Auth/Firestore/Google APIs, backend health checks, APK downloads, or sw.js
   if (url.origin !== self.location.origin) {
     if (BYPASS_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith(`.${h}`))) {
       return;
     }
     return;
   }
-  if (url.pathname.startsWith('/api/') || url.pathname === '/sw.js') {
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/download/') ||
+    url.pathname.startsWith('/.well-known/') ||
+    url.pathname === '/sw.js'
+  ) {
     return;
   }
 
-  // App navigations: network-first, fall back to cached app shell offline
+  // App navigations: always fetch fresh index.html when online, fall back to cache offline
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(new Request(request.url, { cache: 'no-store' }))
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();

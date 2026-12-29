@@ -422,7 +422,7 @@ export default function ProgressView({
           <Award className="w-4 h-4" style={{ color: 'var(--gold)' }} />
           Streak Milestones
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {STREAK_MILESTONES.map((m) => {
             const unlocked = effectiveBest >= m.days;
             return (
