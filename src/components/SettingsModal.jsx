@@ -37,6 +37,9 @@ export default function SettingsModal({ open, onClose, theme, onCycleTheme }) {
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
         className="w-full max-w-sm rounded-3xl p-5 space-y-4 animate-float-in"
         style={{
           background: 'var(--bg-elevated)',
@@ -46,7 +49,7 @@ export default function SettingsModal({ open, onClose, theme, onCycleTheme }) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-base font-semibold flex items-center gap-2">
+          <h3 id="settings-modal-title" className="text-base font-semibold flex items-center gap-2">
             <Settings className="w-4 h-4" style={{ color: 'var(--accent)' }} />
             Settings
           </h3>
@@ -105,8 +108,21 @@ export default function SettingsModal({ open, onClose, theme, onCycleTheme }) {
           </button>
         </div>
 
+        {/* Creator Credit */}
+        <div
+          className="rounded-2xl px-4 py-3 text-center"
+          style={{ background: 'var(--bg-soft)' }}
+        >
+          <div className="text-[10px] uppercase tracking-[0.18em] font-semibold" style={{ color: 'var(--text-muted)' }}>
+            Created by
+          </div>
+          <div className="text-xs font-semibold tracking-wide mt-0.5" style={{ color: 'var(--text)' }}>
+            KULKARNI PRASANNA VENKATA
+          </div>
+        </div>
+
         <div className="flex items-center justify-between text-[11px] pt-1" style={{ color: 'var(--text-muted)' }}>
-          <span>Nitya Japa · v1.4.1</span>
+          <span>Nitya Japa · v1.4.2</span>
           <span>Offline ready</span>
         </div>
       </div>
