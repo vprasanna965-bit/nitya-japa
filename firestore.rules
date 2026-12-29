@@ -17,7 +17,7 @@ rules_version = '2';
 //   - notifyMalaComplete: bool (required)
 //   - notifyStreakMilestone: bool (required)
 //   - lastNotifiedDate: string (required, empty string or valid YYYY-MM-DD)
-//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..40)
+//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..30)
 //
 // Collection dailyLogs (ID: {userId}_{YYYY-MM-DD}):
 //   - ownerId: string (required, immutable, equals request.auth.uid, size 1..128)
@@ -27,13 +27,19 @@ rules_version = '2';
 //   - goal: int (required, 1..108000)
 //   - goalMet: bool (required, must equal count >= goal)
 //   - mantra: string (required, size 1..120)
-//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..40)
+//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..30)
 //
 // Collection mantraGoals (ID: {userId}_{mantraSlug}):
 //   - ownerId: string (required, immutable, equals request.auth.uid, size 1..128)
 //   - mantra: string (required, immutable, size 1..120)
 //   - dailyGoal: int (required, 1..108000)
-//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..40)
+//   - sankalpaTarget: int (optional, 0..10000000)
+//   - sankalpaDays: int (optional, 0..3650)
+//   - sankalpaStartDate: string (optional, empty string or valid YYYY-MM-DD)
+//   - reminderEnabled: bool (optional)
+//   - reminderTime: string (optional, HH:MM 24-hour format)
+//   - lastNotifiedDate: string (optional, empty string or valid YYYY-MM-DD)
+//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..30)
 //
 // Collection mantraLogs (ID: {userId}_{YYYY-MM-DD}_{mantraSlug}):
 //   - ownerId: string (required, immutable, equals request.auth.uid, size 1..128)
@@ -43,7 +49,7 @@ rules_version = '2';
 //   - malas: int (required, 0..1000, must satisfy malas <= count)
 //   - goal: int (required, 1..108000)
 //   - goalMet: bool (required, must equal count >= goal)
-//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..40)
+//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..30)
 //
 // Access Matrix:
 //   - profiles/{userId}:
@@ -236,11 +242,23 @@ service cloud.firestore {
           'ownerId',
           'mantra',
           'dailyGoal',
+          'sankalpaTarget',
+          'sankalpaDays',
+          'sankalpaStartDate',
+          'reminderEnabled',
+          'reminderTime',
+          'lastNotifiedDate',
           'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.mantra is string && data.mantra.size() >= 1 && data.mantra.size() <= 120
         && data.dailyGoal is int && data.dailyGoal >= 1 && data.dailyGoal <= 108000
+        && (!('sankalpaTarget' in data) || (data.sankalpaTarget is int && data.sankalpaTarget >= 0 && data.sankalpaTarget <= 10000000))
+        && (!('sankalpaDays' in data) || (data.sankalpaDays is int && data.sankalpaDays >= 0 && data.sankalpaDays <= 3650))
+        && (!('sankalpaStartDate' in data) || (data.sankalpaStartDate is string && (data.sankalpaStartDate == '' || isValidDateKey(data.sankalpaStartDate))))
+        && (!('reminderEnabled' in data) || data.reminderEnabled is bool)
+        && (!('reminderTime' in data) || (data.reminderTime is string && data.reminderTime.matches("^([01]\\d|2[0-3]):[0-5]\\d$")))
+        && (!('lastNotifiedDate' in data) || (data.lastNotifiedDate is string && (data.lastNotifiedDate == '' || isValidDateKey(data.lastNotifiedDate))))
         && isValidIsoTimestamp(data.updatedAt);
     }
 

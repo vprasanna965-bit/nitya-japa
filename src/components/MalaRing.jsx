@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { getMalaTheme } from '../utils/themes.js';
 
 export default function MalaRing({
   beadsInMala,
@@ -9,7 +10,10 @@ export default function MalaRing({
   pulseKey,
   goalMet,
   disabled,
+  malaTheme = 'classic',
 }) {
+  const theme = getMalaTheme(malaTheme);
+
   // Cap visually rendered beads to 108 for crisp geometry if a user picks a larger cycle
   const visualTotal = Math.min(Math.max(beadsPerMala, 9), 108);
   const progressRatio = beadsPerMala > 0 ? (beadsInMala % beadsPerMala) / beadsPerMala : 0;
@@ -44,7 +48,7 @@ export default function MalaRing({
           <div
             key={pulseKey}
             className="animate-ripple pointer-events-none absolute inset-[5%] rounded-full border-2"
-            style={{ borderColor: goalMet ? 'var(--sage)' : 'var(--accent)' }}
+            style={{ borderColor: goalMet ? 'var(--sage)' : theme.beadActive }}
           />
         )}
 
@@ -60,7 +64,7 @@ export default function MalaRing({
             cy={center}
             r={radius}
             fill="none"
-            stroke="var(--border)"
+            stroke={theme.beadInactive}
             strokeWidth="1.5"
             strokeDasharray="3 4"
           />
@@ -79,7 +83,7 @@ export default function MalaRing({
             cy={center}
             r={radius - 16}
             fill="none"
-            stroke={goalMet ? 'var(--sage)' : 'var(--gold)'}
+            stroke={goalMet ? 'var(--sage)' : theme.ringProgress}
             strokeWidth="3.5"
             strokeLinecap="round"
             strokeDasharray={2 * Math.PI * (radius - 16)}
@@ -96,11 +100,11 @@ export default function MalaRing({
               ? goalMet
                 ? 'var(--sage)'
                 : isGuru
-                  ? 'var(--gold)'
-                  : 'var(--accent)'
+                  ? theme.beadGuru
+                  : theme.beadActive
               : isGuru
-                ? 'var(--gold)'
-                : 'var(--border)';
+                ? theme.beadGuru
+                : theme.beadInactive;
 
             return (
               <circle
@@ -109,7 +113,7 @@ export default function MalaRing({
                 cy={y}
                 r={beadRadius}
                 fill={fill}
-                opacity={filled ? 1 : isGuru ? 0.7 : 0.65}
+                opacity={filled ? 1 : isGuru ? 0.72 : 0.65}
                 style={{ transition: 'fill 0.18s ease, opacity 0.18s ease' }}
               />
             );

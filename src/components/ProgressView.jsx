@@ -1,5 +1,15 @@
 import React, { useState, useMemo } from 'react';
-import { Award, Calendar, CheckCircle2, Flame, Sparkles, Target, TrendingUp } from 'lucide-react';
+import {
+  Award,
+  Calendar,
+  CheckCircle2,
+  Download,
+  Flag,
+  Flame,
+  Sparkles,
+  Target,
+  TrendingUp,
+} from 'lucide-react';
 import {
   formatFriendlyDate,
   formatShortDate,
@@ -7,12 +17,23 @@ import {
   getLastNDates,
   getLocalDateKey,
 } from '../utils/date.js';
-import { STREAK_MILESTONES } from '../utils/streaks.js';
+import {
+  computeStreakStats,
+  computeSankalpaProgress,
+  getLogsByDateForMantra,
+  STREAK_MILESTONES,
+} from '../utils/streaks.js';
 
 export default function ProgressView({
   profile,
   activeGoal,
   todayMantraEntries,
+  allMantras,
+  mantraGoalsBySlug,
+  mantraLogsByKey,
+  getMantraGoal,
+  getMantraGoalEntry,
+  getMantraLifetimeStats,
   onSelectMantra,
   logsByDate,
   stats,
@@ -20,30 +41,73 @@ export default function ProgressView({
   onUpdateGoal,
   onRequireSignIn,
   user,
+  streakRule,
+  onChangeStreakRule,
+  onExportCsv,
+  onExportJson,
 }) {
   const [editingGoal, setEditingGoal] = useState(false);
-  const [goalMode, setGoalMode] = useState('malas'); // 'malas' | 'beads'
+  const [goalMode, setGoalMode] = useState('malas');
   const [goalInput, setGoalInput] = useState(
     String(Math.max(1, Math.round(activeGoal / profile.beadsPerMala)))
   );
   const [savingGoal, setSavingGoal] = useState(false);
   const [goalError, setGoalError] = useState('');
+  const [historyFilter, setHistoryFilter] = useState('all'); // 'all' or mantra text
 
   const todayKey = getLocalDateKey();
   const last14Dates = useMemo(() => getLastNDates(14, todayKey), [todayKey]);
   const last28Dates = useMemo(() => getLastNDates(28, todayKey), [todayKey]);
 
+  const filterMantras = useMemo(() => {
+    const set = new Set();
+    (todayMantraEntries || []).forEach((e) => e?.mantra && set.add(e.mantra));
+    Object.values(mantraLogsByKey || {}).forEach((e) => e?.mantra && set.add(e.mantra));
+    Object.values(mantraGoalsBySlug || {}).forEach((e) => e?.mantra && set.add(e.mantra));
+    if (profile?.activeMantra) set.add(profile.activeMantra);
+    return Array.from(set);
+  }, [todayMantraEntries, mantraLogsByKey, mantraGoalsBySlug, profile?.activeMantra]);
+
+  const filteredLogsByDate = useMemo(() => {
+    if (historyFilter === 'all') return logsByDate;
+    return getLogsByDateForMantra(historyFilter, mantraLogsByKey, logsByDate);
+  }, [historyFilter, logsByDate, mantraLogsByKey]);
+
+  const filteredStats = useMemo(() => {
+    if (historyFilter === 'all') return stats;
+    return computeStreakStats(filteredLogsByDate, todayKey);
+  }, [historyFilter, stats, filteredLogsByDate, todayKey]);
+
+  const chartGoal = useMemo(() => {
+    if (historyFilter === 'all') return activeGoal;
+    return getMantraGoal ? getMantraGoal(historyFilter) : activeGoal;
+  }, [historyFilter, activeGoal, getMantraGoal]);
+
+  const activeSankalpas = useMemo(() => {
+    const list = [];
+    (allMantras || []).forEach((mantra) => {
+      const entry = getMantraGoalEntry ? getMantraGoalEntry(mantra) : null;
+      if (!entry || !(entry.sankalpaTarget > 0) || !(entry.sankalpaDays > 0) || !entry.sankalpaStartDate) {
+        return;
+      }
+      const mLogs = getLogsByDateForMantra(mantra, mantraLogsByKey, logsByDate);
+      const prog = computeSankalpaProgress(entry, mLogs, todayKey);
+      if (prog) list.push({ mantra, ...prog });
+    });
+    return list;
+  }, [allMantras, getMantraGoalEntry, mantraLogsByKey, logsByDate, todayKey]);
+
   const maxBar = useMemo(() => {
-    const counts = last14Dates.map((d) => logsByDate[d]?.count || 0);
-    return Math.max(activeGoal, ...counts, 1);
-  }, [last14Dates, logsByDate, activeGoal]);
+    const counts = last14Dates.map((d) => filteredLogsByDate[d]?.count || 0);
+    return Math.max(chartGoal, ...counts, 1);
+  }, [last14Dates, filteredLogsByDate, chartGoal]);
 
   const recentLogs = useMemo(() => {
-    return Object.values(logsByDate)
+    return Object.values(filteredLogsByDate)
       .filter((entry) => entry && entry.date && entry.count > 0)
       .sort((a, b) => (a.date < b.date ? 1 : -1))
       .slice(0, 14);
-  }, [logsByDate]);
+  }, [filteredLogsByDate]);
 
   const openEditor = () => {
     setGoalError('');
@@ -87,10 +151,73 @@ export default function ProgressView({
 
   const pct = activeGoal > 0 ? Math.min(100, Math.round((todayCount / activeGoal) * 100)) : 0;
   const remaining = Math.max(0, activeGoal - todayCount);
-  const effectiveBest = Math.max(stats.bestStreak, stats.currentStreak);
+  const effectiveBest = Math.max(filteredStats.bestStreak, filteredStats.currentStreak);
 
   return (
     <div className="space-y-5 animate-float-in">
+      {/* History Filter + Streak Rule */}
+      <div
+        className="rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setHistoryFilter('all')}
+            className="px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors"
+            style={{
+              background: historyFilter === 'all' ? 'var(--accent)' : 'var(--bg-soft)',
+              color: historyFilter === 'all' ? '#fff' : 'var(--text)',
+            }}
+          >
+            All Mantras
+          </button>
+          {filterMantras.map((m) => {
+            const active = historyFilter === m;
+            return (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setHistoryFilter(m)}
+                className="px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors max-w-[180px] truncate"
+                style={{
+                  background: active ? 'var(--accent)' : 'var(--bg-soft)',
+                  color: active ? '#fff' : 'var(--text)',
+                }}
+              >
+                {m}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
+          <span style={{ color: 'var(--text-muted)' }}>Streak rule:</span>
+          <button
+            type="button"
+            onClick={() => onChangeStreakRule('any')}
+            className="px-2.5 py-1 rounded-full font-semibold cursor-pointer"
+            style={{
+              background: streakRule === 'any' ? 'var(--sage-soft)' : 'var(--bg-soft)',
+              color: streakRule === 'any' ? 'var(--sage)' : 'var(--text-muted)',
+            }}
+          >
+            Any met
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeStreakRule('all')}
+            className="px-2.5 py-1 rounded-full font-semibold cursor-pointer"
+            style={{
+              background: streakRule === 'all' ? 'var(--sage-soft)' : 'var(--bg-soft)',
+              color: streakRule === 'all' ? 'var(--sage)' : 'var(--text-muted)',
+            }}
+          >
+            All met
+          </button>
+        </div>
+      </div>
+
       {/* Summary Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div
@@ -102,9 +229,9 @@ export default function ProgressView({
             Current Streak
           </div>
           <div className="font-serif-display text-3xl font-semibold tabular-nums">
-            {stats.currentStreak}
+            {filteredStats.currentStreak}
             <span className="text-sm font-sans font-normal ml-1" style={{ color: 'var(--text-muted)' }}>
-              {stats.currentStreak === 1 ? 'day' : 'days'}
+              {filteredStats.currentStreak === 1 ? 'day' : 'days'}
             </span>
           </div>
         </div>
@@ -118,9 +245,9 @@ export default function ProgressView({
             Best Streak
           </div>
           <div className="font-serif-display text-3xl font-semibold tabular-nums">
-            {stats.bestStreak}
+            {filteredStats.bestStreak}
             <span className="text-sm font-sans font-normal ml-1" style={{ color: 'var(--text-muted)' }}>
-              {stats.bestStreak === 1 ? 'day' : 'days'}
+              {filteredStats.bestStreak === 1 ? 'day' : 'days'}
             </span>
           </div>
         </div>
@@ -134,7 +261,7 @@ export default function ProgressView({
             Goals Met
           </div>
           <div className="font-serif-display text-3xl font-semibold tabular-nums">
-            {stats.totalDaysGoalMet}
+            {filteredStats.totalDaysGoalMet}
             <span className="text-sm font-sans font-normal ml-1" style={{ color: 'var(--text-muted)' }}>
               days
             </span>
@@ -150,13 +277,76 @@ export default function ProgressView({
             Total Beads
           </div>
           <div className="font-serif-display text-3xl font-semibold tabular-nums">
-            {stats.totalBeads.toLocaleString()}
+            {filteredStats.totalBeads.toLocaleString()}
           </div>
           <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-            {stats.totalMalas} {stats.totalMalas === 1 ? 'mala' : 'malas'} total
+            {filteredStats.totalMalas} {filteredStats.totalMalas === 1 ? 'mala' : 'malas'} total
           </div>
         </div>
       </div>
+
+      {/* Active Sankalpa Challenges */}
+      {activeSankalpas.length > 0 && (
+        <div
+          className="rounded-2xl p-4 sm:p-5 space-y-3"
+          style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold flex items-center gap-1.5">
+              <Flag className="w-4 h-4" style={{ color: 'var(--gold)' }} />
+              Active Sankalpas
+            </h3>
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Edit in Mantras tab
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {activeSankalpas.map((s) => (
+              <div
+                key={s.mantra}
+                className="rounded-xl p-3.5 space-y-2"
+                style={{
+                  background: s.done ? 'var(--sage-soft)' : 'var(--bg-soft)',
+                  border: s.done ? '1px solid var(--sage)' : '1px solid transparent',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold truncate">{s.mantra}</span>
+                  <span className="text-xs font-semibold tabular-nums shrink-0" style={{ color: s.done ? 'var(--sage)' : 'var(--gold)' }}>
+                    {s.pct}%
+                  </span>
+                </div>
+                <div className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {s.completed.toLocaleString()} / {s.target.toLocaleString()} beads ({s.days}d from {formatShortDate(s.startDate)})
+                </div>
+                <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-elevated)' }}>
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${s.pct}%`,
+                      background: s.done ? 'var(--sage)' : 'linear-gradient(90deg, var(--gold), var(--accent))',
+                    }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {s.done ? (
+                    <span className="font-semibold" style={{ color: 'var(--sage)' }}>Sankalpa complete!</span>
+                  ) : (
+                    <>
+                      <span>{s.daysLeft}d left · ~{s.neededPerDay.toLocaleString()}/day needed</span>
+                      <span>
+                        {s.forecastDate
+                          ? `Pace finish: ${formatShortDate(s.forecastDate)}`
+                          : `${s.remaining.toLocaleString()} remaining`}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Daily Limit Progress & Editor */}
       <div
@@ -248,11 +438,7 @@ export default function ProgressView({
                 value={goalInput}
                 onChange={(e) => setGoalInput(e.target.value)}
                 className="w-28 px-3 py-2 rounded-xl text-sm tabular-nums focus:outline-none"
-                style={{
-                  background: 'var(--bg)',
-                  border: '1px solid var(--border)',
-                  color: 'var(--text)',
-                }}
+                style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)' }}
               />
               <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 {goalMode === 'malas'
@@ -306,7 +492,7 @@ export default function ProgressView({
         )}
       </div>
 
-      {/* Today by Mantra breakdown */}
+      {/* Today by Mantra breakdown (with per-mantra streak & lifetime beads) */}
       {todayMantraEntries && todayMantraEntries.length > 0 && (
         <div
           className="rounded-2xl p-4 sm:p-5"
@@ -322,6 +508,7 @@ export default function ProgressView({
             {todayMantraEntries.map((entry) => {
               const entryPct = entry.goal > 0 ? Math.min(100, Math.round((entry.count / entry.goal) * 100)) : 0;
               const isCurrent = entry.mantra === profile.activeMantra;
+              const life = getMantraLifetimeStats ? getMantraLifetimeStats(entry.mantra) : null;
               return (
                 <button
                   key={entry.mantra}
@@ -333,7 +520,7 @@ export default function ProgressView({
                     border: isCurrent ? '1px solid var(--accent)' : '1px solid transparent',
                   }}
                 >
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="text-sm font-semibold truncate">{entry.mantra}</span>
                     <span
                       className="text-xs font-semibold tabular-nums shrink-0 flex items-center gap-1"
@@ -343,6 +530,12 @@ export default function ProgressView({
                       {entry.count.toLocaleString()} / {entry.goal.toLocaleString()}
                     </span>
                   </div>
+                  {life && (life.currentStreak > 0 || life.totalBeads > 0) && (
+                    <div className="text-[11px] tabular-nums mb-1.5 flex items-center gap-2.5" style={{ color: 'var(--text-muted)' }}>
+                      <span>Streak: <strong style={{ color: 'var(--text)' }}>{life.currentStreak}d</strong></span>
+                      <span>Lifetime: <strong style={{ color: 'var(--text)' }}>{life.totalBeads.toLocaleString()}</strong> beads</span>
+                    </div>
+                  )}
                   <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-elevated)' }}>
                     <div
                       className="h-full rounded-full transition-all duration-300"
@@ -362,132 +555,130 @@ export default function ProgressView({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-      {/* 14-day Bar Chart */}
-      <div
-        className="rounded-2xl p-4 sm:p-5"
-        style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <TrendingUp className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-            Last 14 Days
+        {/* 14-day Bar Chart */}
+        <div
+          className="rounded-2xl p-4 sm:p-5"
+          style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <TrendingUp className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+              Last 14 Days {historyFilter !== 'all' ? '· Filtered' : ''}
+            </div>
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Dashed line = daily limit ({chartGoal})
+            </span>
           </div>
-          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            Dashed line = daily limit ({activeGoal})
-          </span>
+
+          <div className="space-y-2">
+            <div className="relative h-32 flex items-end justify-between gap-1 sm:gap-1.5">
+              <div
+                className="absolute left-0 right-0 border-t border-dashed pointer-events-none"
+                style={{
+                  bottom: `${Math.min(100, (chartGoal / maxBar) * 100)}%`,
+                  borderColor: 'var(--gold)',
+                  opacity: 0.75,
+                }}
+              />
+
+              {last14Dates.map((d) => {
+                const log = filteredLogsByDate[d];
+                const count = log?.count || 0;
+                const heightPct = maxBar > 0 ? Math.max(count > 0 ? 8 : 3, Math.round((count / maxBar) * 100)) : 3;
+                const met = log?.goalMet && count > 0;
+                const isToday = d === todayKey;
+
+                return (
+                  <div
+                    key={d}
+                    className="flex-1 h-full flex items-end justify-center"
+                    title={`${formatShortDate(d)}: ${count} beads${met ? ' (Goal met)' : ''}`}
+                  >
+                    <div
+                      className="w-full max-w-[20px] rounded-t-md transition-all duration-300"
+                      style={{
+                        height: `${heightPct}%`,
+                        background:
+                          count === 0
+                            ? isToday
+                              ? 'var(--accent)'
+                              : 'var(--bg-soft)'
+                            : met
+                              ? 'var(--sage)'
+                              : 'var(--accent)',
+                        opacity: count === 0 && isToday ? 0.5 : 1,
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-1 sm:gap-1.5">
+              {last14Dates.map((d) => {
+                const isToday = d === todayKey;
+                return (
+                  <div key={d} className="flex-1 text-center">
+                    <span
+                      className="text-[10px] leading-none tabular-nums inline-block"
+                      style={{
+                        color: isToday ? 'var(--accent)' : 'var(--text-muted)',
+                        fontWeight: isToday ? 700 : 400,
+                      }}
+                    >
+                      {formatWeekdayShort(d).slice(0, 1)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        <div className="space-y-2">
-          {/* Bar plot area with exact goal threshold line */}
-          <div className="relative h-32 flex items-end justify-between gap-1 sm:gap-1.5">
-            <div
-              className="absolute left-0 right-0 border-t border-dashed pointer-events-none"
-              style={{
-                bottom: `${Math.min(100, (activeGoal / maxBar) * 100)}%`,
-                borderColor: 'var(--gold)',
-                opacity: 0.75,
-              }}
-            />
-
-            {last14Dates.map((d) => {
-              const log = logsByDate[d];
+        {/* 28-day Consistency Grid */}
+        <div
+          className="rounded-2xl p-4 sm:p-5"
+          style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Calendar className="w-4 h-4" style={{ color: 'var(--sage)' }} />
+              4-Week Rhythm
+            </div>
+            <div className="flex items-center gap-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: 'var(--accent)' }} />
+                Partial
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: 'var(--sage)' }} />
+                Goal met
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+            {last28Dates.map((d) => {
+              const log = filteredLogsByDate[d];
               const count = log?.count || 0;
-              const heightPct = maxBar > 0 ? Math.max(count > 0 ? 8 : 3, Math.round((count / maxBar) * 100)) : 3;
               const met = log?.goalMet && count > 0;
               const isToday = d === todayKey;
-
               return (
                 <div
                   key={d}
-                  className="flex-1 h-full flex items-end justify-center"
-                  title={`${formatShortDate(d)}: ${count} beads${met ? ' (Goal met)' : ''}`}
+                  title={`${formatFriendlyDate(d)} (${d}): ${count} beads`}
+                  className="aspect-square rounded-lg flex items-center justify-center text-[10px] sm:text-[11px] tabular-nums font-medium transition-transform hover:scale-105"
+                  style={{
+                    background: count === 0 ? 'var(--bg-soft)' : met ? 'var(--sage)' : 'var(--accent-soft)',
+                    color: met ? '#ffffff' : count > 0 ? 'var(--accent)' : 'var(--text-muted)',
+                    border: isToday ? '2px solid var(--text)' : '1px solid transparent',
+                  }}
                 >
-                  <div
-                    className="w-full max-w-[20px] rounded-t-md transition-all duration-300"
-                    style={{
-                      height: `${heightPct}%`,
-                      background:
-                        count === 0
-                          ? isToday
-                            ? 'var(--accent)'
-                            : 'var(--bg-soft)'
-                          : met
-                            ? 'var(--sage)'
-                            : 'var(--accent)',
-                      opacity: count === 0 && isToday ? 0.5 : 1,
-                    }}
-                  />
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Weekday labels row */}
-          <div className="flex items-center justify-between gap-1 sm:gap-1.5">
-            {last14Dates.map((d) => {
-              const isToday = d === todayKey;
-              return (
-                <div key={d} className="flex-1 text-center">
-                  <span
-                    className="text-[10px] leading-none tabular-nums inline-block"
-                    style={{
-                      color: isToday ? 'var(--accent)' : 'var(--text-muted)',
-                      fontWeight: isToday ? 700 : 400,
-                    }}
-                  >
-                    {formatWeekdayShort(d).slice(0, 1)}
-                  </span>
+                  {Number(d.slice(-2))}
                 </div>
               );
             })}
           </div>
         </div>
-      </div>
-
-      {/* 28-day Consistency Grid */}
-      <div
-        className="rounded-2xl p-4 sm:p-5"
-        style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Calendar className="w-4 h-4" style={{ color: 'var(--sage)' }} />
-            4-Week Rhythm
-          </div>
-          <div className="flex items-center gap-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: 'var(--accent)' }} />
-              Partial
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: 'var(--sage)' }} />
-              Goal met
-            </span>
-          </div>
-        </div>
-        <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
-          {last28Dates.map((d) => {
-            const log = logsByDate[d];
-            const count = log?.count || 0;
-            const met = log?.goalMet && count > 0;
-            const isToday = d === todayKey;
-            return (
-              <div
-                key={d}
-                title={`${formatFriendlyDate(d)} (${d}): ${count} beads`}
-                className="aspect-square rounded-lg flex items-center justify-center text-[10px] sm:text-[11px] tabular-nums font-medium transition-transform hover:scale-105"
-                style={{
-                  background: count === 0 ? 'var(--bg-soft)' : met ? 'var(--sage)' : 'var(--accent-soft)',
-                  color: met ? '#ffffff' : count > 0 ? 'var(--accent)' : 'var(--text-muted)',
-                  border: isToday ? '2px solid var(--text)' : '1px solid transparent',
-                }}
-              >
-                {Number(d.slice(-2))}
-              </div>
-            );
-          })}
-        </div>
-      </div>
       </div>
 
       {/* Streak Milestones */}
@@ -533,12 +724,36 @@ export default function ProgressView({
         </div>
       </div>
 
-      {/* Recent Activity Log */}
+      {/* Recent Activity Log & Export */}
       <div
         className="rounded-2xl p-5"
         style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
       >
-        <h3 className="text-sm font-semibold mb-3">Recent Daily Logs</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <h3 className="text-sm font-semibold">
+            Recent Daily Logs {historyFilter !== 'all' ? `· ${historyFilter}` : ''}
+          </h3>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onExportCsv}
+              className="px-3 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              style={{ background: 'var(--bg-soft)', color: 'var(--text)' }}
+            >
+              <Download className="w-3 h-3" />
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={onExportJson}
+              className="px-3 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              style={{ background: 'var(--bg-soft)', color: 'var(--text)' }}
+            >
+              <Download className="w-3 h-3" />
+              Export JSON
+            </button>
+          </div>
+        </div>
         {recentLogs.length === 0 ? (
           <p className="text-sm py-4 text-center" style={{ color: 'var(--text-muted)' }}>
             Your chanting history will appear here once you begin.

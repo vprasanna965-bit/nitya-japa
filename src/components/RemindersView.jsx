@@ -1,15 +1,25 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, BellOff, Clock, Send, Smartphone, Volume2 } from 'lucide-react';
+import { Bell, BellOff, Clock, Lock, Send, Smartphone, Timer, Volume2 } from 'lucide-react';
 import { formatTime12h } from '../utils/date.js';
+import { SOUND_PACKS, playBeadTap, playSingingBowl } from '../utils/audio.js';
 
 export default function RemindersView({
   profile,
+  allMantras,
+  getMantraGoalEntry,
+  onUpdateMantraMeta,
   onSavePreferences,
   onTestNotification,
   onRequireSignIn,
   user,
   notificationPermission,
   onRequestNotificationPermission,
+  soundPack,
+  onChangeSoundPack,
+  restIntervalMin,
+  onChangeRestInterval,
+  wakeLockEnabled,
+  onToggleWakeLock,
 }) {
   const [reminderTime, setReminderTime] = useState(profile.reminderTime);
   const [reminderMessage, setReminderMessage] = useState(profile.reminderMessage);
@@ -22,6 +32,7 @@ export default function RemindersView({
   }, [profile.reminderTime, profile.reminderMessage]);
 
   const supportsNotifications = typeof window !== 'undefined' && 'Notification' in window;
+  const supportsWakeLock = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
 
   const handleToggle = async (field, nextVal) => {
     if (!user) {
@@ -31,9 +42,7 @@ export default function RemindersView({
     if (field === 'notificationsEnabled' && nextVal) {
       if (supportsNotifications && Notification.permission !== 'granted') {
         const perm = await onRequestNotificationPermission();
-        if (perm !== 'granted') {
-          return;
-        }
+        if (perm !== 'granted') return;
       }
     }
     await onSavePreferences({ [field]: nextVal });
@@ -65,6 +74,31 @@ export default function RemindersView({
     }
   };
 
+  const handleMantraReminderToggle = async (mantra, nextEnabled) => {
+    if (!user) {
+      onRequireSignIn();
+      return;
+    }
+    if (nextEnabled && supportsNotifications && Notification.permission !== 'granted') {
+      const perm = await onRequestNotificationPermission();
+      if (perm !== 'granted') return;
+    }
+    const existing = getMantraGoalEntry ? getMantraGoalEntry(mantra) : null;
+    await onUpdateMantraMeta(mantra, {
+      reminderEnabled: nextEnabled,
+      reminderTime: existing?.reminderTime || profile.reminderTime || '06:30',
+    });
+  };
+
+  const handleMantraReminderTime = async (mantra, newTime) => {
+    if (!user) {
+      onRequireSignIn();
+      return;
+    }
+    if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(newTime)) return;
+    await onUpdateMantraMeta(mantra, { reminderTime: newTime });
+  };
+
   const permissionLabel = !supportsNotifications
     ? 'Not supported in this browser (in-app alerts still work)'
     : notificationPermission === 'granted'
@@ -75,7 +109,7 @@ export default function RemindersView({
 
   return (
     <div className="space-y-5 animate-float-in">
-      {/* Browser Notifications Card */}
+      {/* Main Daily Reminder Card */}
       <div
         className="rounded-2xl p-5"
         style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', boxShadow: 'var(--shadow)' }}
@@ -92,7 +126,7 @@ export default function RemindersView({
               {profile.notificationsEnabled ? <Bell className="w-5 h-5" /> : <BellOff className="w-5 h-5" />}
             </div>
             <div>
-              <h2 className="text-base font-semibold">Daily Reminders & Notifications</h2>
+              <h2 className="text-base font-semibold">Daily Reminders &amp; Notifications</h2>
               <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
                 Browser status: <strong style={{ color: 'var(--text)' }}>{permissionLabel}</strong>
               </p>
@@ -118,18 +152,14 @@ export default function RemindersView({
             <label className="block">
               <span className="flex items-center gap-1.5 text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
                 <Clock className="w-3.5 h-3.5" />
-                Reminder Time ({formatTime12h(reminderTime)})
+                Default Reminder Time ({formatTime12h(reminderTime)})
               </span>
               <input
                 type="time"
                 value={reminderTime}
                 onChange={(e) => setReminderTime(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl text-sm tabular-nums focus:outline-none"
-                style={{
-                  background: 'var(--bg)',
-                  border: '1px solid var(--border)',
-                  color: 'var(--text)',
-                }}
+                style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)' }}
               />
             </label>
 
@@ -144,11 +174,7 @@ export default function RemindersView({
                 onChange={(e) => setReminderMessage(e.target.value)}
                 placeholder="Time for your daily japa"
                 className="w-full px-3 py-2.5 rounded-xl text-sm focus:outline-none"
-                style={{
-                  background: 'var(--bg)',
-                  border: '1px solid var(--border)',
-                  color: 'var(--text)',
-                }}
+                style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)' }}
               />
             </label>
           </div>
@@ -179,116 +205,256 @@ export default function RemindersView({
           </div>
 
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-            Scheduled browser reminders trigger automatically while this app is open in a browser tab. If you haven&apos;t met your daily limit by {formatTime12h(profile.reminderTime)}, you&apos;ll receive one gentle reminder for the day.
+            Reminders trigger via your browser notification service while the app is open or when you reopen it after the scheduled time. Closed-app server push is ready in the service worker, and requires a separate scheduled push server to deliver when the app is completely closed.
           </p>
         </form>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-      {/* Milestone & Alert Toggles */}
+      {/* Per-Mantra Reminder Schedules */}
       <div
-        className="rounded-2xl p-4 sm:p-5"
+        className="rounded-2xl p-4 sm:p-5 space-y-3"
         style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
       >
-        <h3 className="text-sm font-semibold mb-3">Alerts & Milestones</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Per-Mantra Reminder Times</h3>
+          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            Set separate times (e.g. morning &amp; evening)
+          </span>
+        </div>
         <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-          {[
-            {
-              key: 'notifyGoalComplete',
-              title: 'Daily limit completed',
-              desc: 'Celebrate when you reach your target bead count for the day.',
-            },
-            {
-              key: 'notifyMalaComplete',
-              title: 'Each mala completed',
-              desc: `Gentle alert every ${profile.beadsPerMala} beads.`,
-            },
-            {
-              key: 'notifyStreakMilestone',
-              title: 'Streak milestones',
-              desc: 'Notify on 1, 3, 7, 21, 40, and 108-day streak achievements.',
-            },
-          ].map((item) => (
-            <div key={item.key} className="py-3 flex items-center justify-between gap-4">
-              <div>
-                <div className="text-sm font-medium">{item.title}</div>
-                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {item.desc}
+          {(allMantras || []).map((mantra) => {
+            const entry = getMantraGoalEntry ? getMantraGoalEntry(mantra) : null;
+            const enabled = Boolean(entry?.reminderEnabled);
+            const time = entry?.reminderTime || profile.reminderTime || '06:30';
+            return (
+              <div key={mantra} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium truncate">{mantra}</div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {enabled ? `Daily at ${formatTime12h(time)}` : 'Off'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    type="time"
+                    value={time}
+                    aria-label={`Reminder time for ${mantra}`}
+                    onChange={(e) => handleMantraReminderTime(mantra, e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs tabular-nums focus:outline-none"
+                    style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleMantraReminderToggle(mantra, !enabled)}
+                    className="relative w-11 h-6 rounded-full transition-colors cursor-pointer shrink-0"
+                    aria-label={`Toggle reminder for ${mantra}`}
+                    style={{ background: enabled ? 'var(--sage)' : 'var(--border)' }}
+                  >
+                    <span
+                      className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform"
+                      style={{ left: enabled ? '22px' : '2px' }}
+                    />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* Milestone & Alert Toggles */}
+        <div
+          className="rounded-2xl p-4 sm:p-5"
+          style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
+        >
+          <h3 className="text-sm font-semibold mb-3">Alerts &amp; Milestones</h3>
+          <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+            {[
+              {
+                key: 'notifyGoalComplete',
+                title: 'Daily limit completed',
+                desc: 'Celebrate when you reach a mantra’s target count for the day.',
+              },
+              {
+                key: 'notifyMalaComplete',
+                title: 'Each mala completed',
+                desc: `Gentle alert every ${profile.beadsPerMala} beads.`,
+              },
+              {
+                key: 'notifyStreakMilestone',
+                title: 'Streak milestones',
+                desc: 'Notify on 1, 3, 7, 21, 40, and 108-day streak achievements.',
+              },
+            ].map((item) => (
+              <div key={item.key} className="py-3 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-medium">{item.title}</div>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {item.desc}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleToggle(item.key, !profile[item.key])}
+                  className="relative w-12 h-7 rounded-full transition-colors cursor-pointer shrink-0"
+                  style={{ background: profile[item.key] ? 'var(--accent)' : 'var(--border)' }}
+                  aria-label={`Toggle ${item.title}`}
+                >
+                  <span
+                    className="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-transform"
+                    style={{ left: profile[item.key] ? '24px' : '4px' }}
+                  />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Sensory Feedback & Sound Packs */}
+        <div
+          className="rounded-2xl p-4 sm:p-5 space-y-3"
+          style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
+        >
+          <h3 className="text-sm font-semibold">Chanting Feedback &amp; Session</h3>
+          <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+            <div className="py-2.5 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <Volume2 className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                <div>
+                  <div className="text-sm font-medium">Tap &amp; chime sounds</div>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Feedback on each tap &amp; mala completion.
+                  </div>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => handleToggle(item.key, !profile[item.key])}
+                onClick={() => handleToggle('soundEnabled', !profile.soundEnabled)}
                 className="relative w-12 h-7 rounded-full transition-colors cursor-pointer shrink-0"
-                style={{ background: profile[item.key] ? 'var(--accent)' : 'var(--border)' }}
-                aria-label={`Toggle ${item.title}`}
+                style={{ background: profile.soundEnabled ? 'var(--accent)' : 'var(--border)' }}
+                aria-label="Toggle sound"
               >
                 <span
                   className="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-transform"
-                  style={{ left: profile[item.key] ? '24px' : '4px' }}
+                  style={{ left: profile.soundEnabled ? '24px' : '4px' }}
                 />
               </button>
             </div>
-          ))}
-        </div>
-      </div>
 
-      {/* Sensory Feedback */}
-      <div
-        className="rounded-2xl p-4 sm:p-5"
-        style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
-      >
-        <h3 className="text-sm font-semibold mb-3">Chanting Feedback</h3>
-        <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-          <div className="py-3 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <Volume2 className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-              <div>
-                <div className="text-sm font-medium">Soft bead & chime audio</div>
-                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Quiet click per bead and a singing bowl chime at each mala.
-                </div>
+            <div className="py-3 space-y-2">
+              <div className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                Sound Pack
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {SOUND_PACKS.map((sp) => {
+                  const active = soundPack === sp.id;
+                  return (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() => {
+                        onChangeSoundPack(sp.id);
+                        playBeadTap(sp.id);
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
+                      style={{
+                        background: active ? 'var(--accent)' : 'var(--bg-soft)',
+                        color: active ? '#fff' : 'var(--text)',
+                      }}
+                    >
+                      {sp.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => playSingingBowl(true, soundPack)}
+                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  Preview Chime
+                </button>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => handleToggle('soundEnabled', !profile.soundEnabled)}
-              className="relative w-12 h-7 rounded-full transition-colors cursor-pointer shrink-0"
-              style={{ background: profile.soundEnabled ? 'var(--accent)' : 'var(--border)' }}
-              aria-label="Toggle sound"
-            >
-              <span
-                className="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-transform"
-                style={{ left: profile.soundEnabled ? '24px' : '4px' }}
-              />
-            </button>
-          </div>
 
-          <div className="py-3 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <Smartphone className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-              <div>
-                <div className="text-sm font-medium">Haptic vibration</div>
-                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Subtle pulse on supported mobile devices with every tap.
+            <div className="py-2.5 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <Smartphone className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                <div>
+                  <div className="text-sm font-medium">Haptic vibration</div>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Subtle pulse on supported phones.
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => handleToggle('hapticsEnabled', !profile.hapticsEnabled)}
+                className="relative w-12 h-7 rounded-full transition-colors cursor-pointer shrink-0"
+                style={{ background: profile.hapticsEnabled ? 'var(--accent)' : 'var(--border)' }}
+                aria-label="Toggle haptics"
+              >
+                <span
+                  className="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-transform"
+                  style={{ left: profile.hapticsEnabled ? '24px' : '4px' }}
+                />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => handleToggle('hapticsEnabled', !profile.hapticsEnabled)}
-              className="relative w-12 h-7 rounded-full transition-colors cursor-pointer shrink-0"
-              style={{ background: profile.hapticsEnabled ? 'var(--accent)' : 'var(--border)' }}
-              aria-label="Toggle haptics"
-            >
-              <span
-                className="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-transform"
-                style={{ left: profile.hapticsEnabled ? '24px' : '4px' }}
-              />
-            </button>
+
+            <div className="py-2.5 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <Lock className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                <div>
+                  <div className="text-sm font-medium">Keep screen awake</div>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {supportsWakeLock
+                      ? 'Prevents screen sleep while chanting.'
+                      : 'Not supported on this browser.'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onToggleWakeLock(!wakeLockEnabled)}
+                className="relative w-12 h-7 rounded-full transition-colors cursor-pointer shrink-0"
+                style={{ background: wakeLockEnabled ? 'var(--sage)' : 'var(--border)' }}
+                aria-label="Toggle keep screen awake"
+              >
+                <span
+                  className="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-transform"
+                  style={{ left: wakeLockEnabled ? '24px' : '4px' }}
+                />
+              </button>
+            </div>
+
+            <div className="py-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                <Timer className="w-3.5 h-3.5" />
+                Session rest reminder
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[0, 10, 15, 20, 30].map((min) => {
+                  const active = restIntervalMin === min;
+                  return (
+                    <button
+                      key={min}
+                      type="button"
+                      onClick={() => onChangeRestInterval(min)}
+                      className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer tabular-nums"
+                      style={{
+                        background: active ? 'var(--accent)' : 'var(--bg-soft)',
+                        color: active ? '#fff' : 'var(--text)',
+                      }}
+                    >
+                      {min === 0 ? 'Off' : `${min}m`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
-      </div>
       </div>
 
       {/* App Version & Manual Refresh */}
@@ -296,7 +462,7 @@ export default function RemindersView({
         className="rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs"
         style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-muted)' }}
       >
-        <span>Nitya Japa · v1.3</span>
+        <span>Nitya Japa · v1.4</span>
         <button
           type="button"
           onClick={async () => {

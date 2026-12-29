@@ -34,6 +34,23 @@
   --shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.55);
 }
 
+:root[data-theme="amoled"] {
+  --bg: #000000;
+  --bg-elevated: #0a0908;
+  --bg-soft: #14110f;
+  --border: #26201b;
+  --text: #e6ddd2;
+  --text-muted: #938376;
+  --accent: #d97636;
+  --accent-hover: #e8884a;
+  --accent-soft: #1f140d;
+  --gold: #cf9c46;
+  --sage: #5c916b;
+  --sage-soft: #111e15;
+  --danger: #c85c52;
+  --shadow: none;
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;

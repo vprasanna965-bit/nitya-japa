@@ -16,10 +16,17 @@ import {
   Download,
   ExternalLink,
   Flame,
+  Lock,
   LogOut,
+  Maximize2,
   Moon,
+  Pause,
+  Play,
+  Plus,
   RotateCcw,
+  Sparkles,
   Sun,
+  Timer,
   Undo2,
   Volume2,
   VolumeX,
@@ -27,14 +34,48 @@ import {
 } from 'lucide-react';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase.js';
 import MalaRing from './components/MalaRing.jsx';
+import FocusOverlay from './components/FocusOverlay.jsx';
+import BulkAddModal from './components/BulkAddModal.jsx';
 import ProgressView from './components/ProgressView.jsx';
 import RemindersView from './components/RemindersView.jsx';
 import MantrasView from './components/MantrasView.jsx';
 import InstallModal from './components/InstallModal.jsx';
 import { playBeadTap, playSingingBowl } from './utils/audio.js';
 import { getCurrentHHMM, getLocalDateKey, formatTime12h } from './utils/date.js';
-import { computeStreakStats, STREAK_MILESTONES } from './utils/streaks.js';
+import {
+  computeMantraStats,
+  computeStreakStats,
+  STREAK_MILESTONES,
+} from './utils/streaks.js';
 import { getMantraSlug } from './utils/mantraKey.js';
+import { getMantraDisplay, PRESET_MANTRAS } from './utils/mantras.js';
+import { exportHistoryAsCsv, exportHistoryAsJson } from './utils/export.js';
+
+function readPref(key, fallback) {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(`nitya_japa_${key}`);
+    if (raw === null) return fallback;
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function writePref(key, value) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`nitya_japa_${key}`, JSON.stringify(value));
+  } catch {
+    // Ignore restricted localStorage
+  }
+}
+
+function formatTimer(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
 
 function createDefaultProfile(user) {
   return {
@@ -87,7 +128,6 @@ function getMantraCountFromMaps(mantra, dateKey, mLogsMap, dLogsMap) {
   if (entry && typeof entry.count === 'number') {
     return Math.max(0, Math.min(108000, Math.round(entry.count)));
   }
-  // Backward compatibility: fall back to legacy dailyLogs entry only when no per-mantra logs exist yet for this date.
   if (!hasMantraLogsForDate(dateKey, mLogsMap)) {
     const legacy = dLogsMap?.[dateKey];
     if (legacy && legacy.count > 0 && legacy.mantra === mantra) {
@@ -167,13 +207,33 @@ export default function App() {
   const [showOpenInBrowser, setShowOpenInBrowser] = useState(false);
 
   const [theme, setTheme] = useState(() => {
+    const saved = readPref('theme', null);
+    if (saved === 'light' || saved === 'dark' || saved === 'amoled') return saved;
     if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
       return 'dark';
     }
     return 'light';
   });
 
+  const [malaTheme, setMalaTheme] = useState(() => readPref('malaTheme', 'classic'));
+  const [soundPack, setSoundPack] = useState(() => readPref('soundPack', 'bowl'));
+  const [script, setScript] = useState(() => readPref('script', 'devanagari'));
+  const [showMeaning, setShowMeaning] = useState(() => readPref('showMeaning', true));
+  const [streakRule, setStreakRule] = useState(() => readPref('streakRule', 'any'));
+  const [wakeLockEnabled, setWakeLockEnabled] = useState(() => readPref('wakeLockEnabled', true));
+  const [restIntervalMin, setRestIntervalMin] = useState(() => Number(readPref('restIntervalMin', 0)) || 0);
+
   const [activeTab, setActiveTab] = useState('chant');
+  const [focusOpen, setFocusOpen] = useState(false);
+  const [bulkAddOpen, setBulkAddOpen] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+
+  // Sitting session timer & pace
+  const [sessionRunning, setSessionRunning] = useState(false);
+  const [sessionSeconds, setSessionSeconds] = useState(0);
+  const [sessionBeads, setSessionBeads] = useState(0);
+  const lastRestNotifiedRef = useRef(0);
+
   const [profile, setProfile] = useState(() => createDefaultProfile(null));
   const [logsByDate, setLogsByDate] = useState({});
   const [mantraGoalsBySlug, setMantraGoalsBySlug] = useState({});
@@ -181,7 +241,7 @@ export default function App() {
   const [todayKey, setTodayKey] = useState(() => getLocalDateKey());
   const [todayCount, setTodayCount] = useState(0);
   const [pulseKey, setPulseKey] = useState(0);
-  const [syncState, setSyncState] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'offline'
+  const [syncState, setSyncState] = useState('idle');
   const [toast, setToast] = useState(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState(() =>
@@ -214,35 +274,62 @@ export default function App() {
   const logsByDateRef = useRef(logsByDate);
   const mantraGoalsRef = useRef(mantraGoalsBySlug);
   const mantraLogsRef = useRef(mantraLogsByKey);
+  const soundPackRef = useRef(soundPack);
   const toastTimerRef = useRef(null);
+  const wakeLockSentinelRef = useRef(null);
 
-  useEffect(() => {
-    profileRef.current = profile;
-  }, [profile]);
-
-  useEffect(() => {
-    userRef.current = user;
-  }, [user]);
-
-  useEffect(() => {
-    todayKeyRef.current = todayKey;
-  }, [todayKey]);
-
-  useEffect(() => {
-    logsByDateRef.current = logsByDate;
-  }, [logsByDate]);
-
-  useEffect(() => {
-    mantraGoalsRef.current = mantraGoalsBySlug;
-  }, [mantraGoalsBySlug]);
-
-  useEffect(() => {
-    mantraLogsRef.current = mantraLogsByKey;
-  }, [mantraLogsByKey]);
+  useEffect(() => { profileRef.current = profile; }, [profile]);
+  useEffect(() => { userRef.current = user; }, [user]);
+  useEffect(() => { todayKeyRef.current = todayKey; }, [todayKey]);
+  useEffect(() => { logsByDateRef.current = logsByDate; }, [logsByDate]);
+  useEffect(() => { mantraGoalsRef.current = mantraGoalsBySlug; }, [mantraGoalsBySlug]);
+  useEffect(() => { mantraLogsRef.current = mantraLogsByKey; }, [mantraLogsByKey]);
+  useEffect(() => { soundPackRef.current = soundPack; }, [soundPack]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    writePref('theme', theme);
   }, [theme]);
+
+  const cycleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : prev === 'dark' ? 'amoled' : 'light'));
+  }, []);
+
+  const handleChangeMalaTheme = useCallback((id) => {
+    setMalaTheme(id);
+    writePref('malaTheme', id);
+  }, []);
+
+  const handleChangeSoundPack = useCallback((id) => {
+    setSoundPack(id);
+    writePref('soundPack', id);
+  }, []);
+
+  const handleChangeScript = useCallback((id) => {
+    setScript(id);
+    writePref('script', id);
+  }, []);
+
+  const handleToggleShowMeaning = useCallback((val) => {
+    setShowMeaning(val);
+    writePref('showMeaning', val);
+  }, []);
+
+  const handleChangeStreakRule = useCallback((rule) => {
+    setStreakRule(rule);
+    writePref('streakRule', rule);
+  }, []);
+
+  const handleToggleWakeLock = useCallback((val) => {
+    setWakeLockEnabled(val);
+    writePref('wakeLockEnabled', val);
+  }, []);
+
+  const handleChangeRestInterval = useCallback((min) => {
+    setRestIntervalMin(min);
+    lastRestNotifiedRef.current = 0;
+    writePref('restIntervalMin', min);
+  }, []);
 
   // Guard 127.0.0.1 -> localhost so Firebase Auth popup domains match
   useEffect(() => {
@@ -254,7 +341,7 @@ export default function App() {
     }
   }, []);
 
-  // Track connectivity and app install events
+  // Connectivity & install prompt listeners
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleOnline = () => {
@@ -274,7 +361,6 @@ export default function App() {
       setIsStandalone(true);
       setShowInstallModal(false);
     };
-
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
@@ -287,7 +373,7 @@ export default function App() {
     };
   }, []);
 
-  // Show the install pop-up shortly after opening when not already installed
+  // Show install pop-up shortly after opening when not already installed
   useEffect(() => {
     if (typeof window === 'undefined' || isStandalone) return undefined;
     try {
@@ -297,11 +383,87 @@ export default function App() {
     } catch {
       // Ignore restricted sessionStorage
     }
-    const timer = setTimeout(() => {
-      setShowInstallModal(true);
-    }, 850);
+    const timer = setTimeout(() => setShowInstallModal(true), 850);
     return () => clearTimeout(timer);
   }, [isStandalone]);
+
+  // Screen Wake Lock while chanting or in Focus Mode
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return undefined;
+    const shouldHold = focusOpen || (wakeLockEnabled && activeTab === 'chant');
+
+    const release = async () => {
+      if (wakeLockSentinelRef.current) {
+        try {
+          await wakeLockSentinelRef.current.release();
+        } catch {
+          // Ignore release errors
+        }
+        wakeLockSentinelRef.current = null;
+        setWakeLockActive(false);
+      }
+    };
+
+    const request = async () => {
+      if (!shouldHold || document.visibilityState !== 'visible') return;
+      try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        wakeLockSentinelRef.current = sentinel;
+        setWakeLockActive(true);
+        sentinel.addEventListener('release', () => {
+          setWakeLockActive(false);
+        });
+      } catch {
+        setWakeLockActive(false);
+      }
+    };
+
+    if (shouldHold) request();
+    else release();
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && shouldHold) request();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      release();
+    };
+  }, [wakeLockEnabled, activeTab, focusOpen]);
+
+  const showToast = useCallback((message, tone = 'default') => {
+    setToast({ message, tone, id: Date.now() });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+  }, []);
+
+  // Sitting session timer + optional rest reminder
+  useEffect(() => {
+    if (!sessionRunning) return undefined;
+    const id = setInterval(() => {
+      setSessionSeconds((prev) => {
+        const next = prev + 1;
+        if (restIntervalMin > 0) {
+          const intervalSec = restIntervalMin * 60;
+          const bucket = Math.floor(next / intervalSec);
+          if (bucket > 0 && bucket > lastRestNotifiedRef.current) {
+            lastRestNotifiedRef.current = bucket;
+            if (profileRef.current.soundEnabled) playSingingBowl(false, soundPackRef.current);
+            showToast(`Gentle pause: ${bucket * restIntervalMin} minutes of japa complete.`, 'success');
+          }
+        }
+        return next;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [sessionRunning, restIntervalMin, showToast]);
+
+  const resetSessionTimer = useCallback(() => {
+    setSessionRunning(false);
+    setSessionSeconds(0);
+    setSessionBeads(0);
+    lastRestNotifiedRef.current = 0;
+  }, []);
 
   const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
   const standaloneHref = useMemo(() => {
@@ -309,12 +471,6 @@ export default function App() {
     const url = new URL(window.location.href);
     if (url.hostname === '127.0.0.1') url.hostname = 'localhost';
     return url.toString();
-  }, []);
-
-  const showToast = useCallback((message, tone = 'default') => {
-    setToast({ message, tone, id: Date.now() });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
   }, []);
 
   const fireBrowserNotification = useCallback(
@@ -345,26 +501,47 @@ export default function App() {
         try {
           new Notification(title, options);
         } catch {
-          // Ignore environments blocking Notification constructor
+          // Ignore restricted environments
         }
       }
     },
     [showToast]
   );
 
-  // Helper to get the daily limit for any mantra (custom per-mantra limit or profile default)
+  const allMantras = useMemo(() => {
+    const presetTexts = PRESET_MANTRAS.map((p) => p.text);
+    const seen = new Set(presetTexts);
+    const combined = [...presetTexts];
+    (profile.customMantras || []).forEach((m) => {
+      if (m && !seen.has(m)) {
+        seen.add(m);
+        combined.push(m);
+      }
+    });
+    return combined;
+  }, [profile.customMantras]);
+
   const getMantraGoal = useCallback(
     (mantra) => getMantraGoalFromMaps(mantra, mantraGoalsBySlug, profile.dailyGoal),
     [mantraGoalsBySlug, profile.dailyGoal]
   );
 
-  // Helper to get today's count for any mantra (with backward compatibility for legacy dailyLogs)
+  const getMantraGoalEntry = useCallback(
+    (mantra) => mantraGoalsBySlug[getMantraSlug(mantra)] || null,
+    [mantraGoalsBySlug]
+  );
+
   const getTodayMantraCount = useCallback(
     (mantra) => getMantraCountFromMaps(mantra, todayKey, mantraLogsByKey, logsByDate),
     [todayKey, mantraLogsByKey, logsByDate]
   );
 
-  // Flush a mantra's log and the combined daily summary to Firestore
+  const getMantraLifetimeStats = useCallback(
+    (mantra) => computeMantraStats(mantra, mantraLogsByKey, logsByDate, todayKey),
+    [mantraLogsByKey, logsByDate, todayKey]
+  );
+
+  // Flush a mantra's log and combined daily summary to Firestore
   const flushDailyLog = useCallback(
     async (countOverride = null, goalOverride = null, mantraOverride = null, dateOverride = null) => {
       const currentUser = userRef.current;
@@ -409,7 +586,6 @@ export default function App() {
         updatedAt: nowIso,
       };
 
-      // Preserve any legacy single-mantra dailyLog for this date before creating the first mantraLogs entry
       let legacyMigration = null;
       const currentMLogs = mantraLogsRef.current;
       if (!hasMantraLogsForDate(dateKey, currentMLogs)) {
@@ -465,7 +641,6 @@ export default function App() {
 
       const mantraDocId = `${currentUser.uid}_${dateKey}_${slug}`;
       const dailyDocId = `${currentUser.uid}_${dateKey}`;
-
       const writes = [
         setDoc(doc(db, 'mantraLogs', mantraDocId), mantraPayload),
         setDoc(doc(db, 'dailyLogs', dailyDocId), summaryPayload),
@@ -475,9 +650,7 @@ export default function App() {
       }
 
       const writePromise = Promise.all(writes)
-        .then(() => {
-          setSyncState('saved');
-        })
+        .then(() => setSyncState('saved'))
         .catch((err) => {
           if (typeof navigator !== 'undefined' && !navigator.onLine) {
             setSyncState('offline');
@@ -515,20 +688,16 @@ export default function App() {
           goal: getMantraGoalFromMaps(activeMantra, mantraGoalsRef.current, profileRef.current.dailyGoal),
         };
       }
-
       if (immediate) {
         flushDailyLog().catch(() => {});
       } else {
         setSyncState('saving');
-        pendingFlushRef.current = setTimeout(() => {
-          flushDailyLog().catch(() => {});
-        }, 750);
+        pendingFlushRef.current = setTimeout(() => flushDailyLog().catch(() => {}), 750);
       }
     },
     [flushDailyLog]
   );
 
-  // Flush pending counts on tab hide/close
   useEffect(() => {
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden' && pendingFlushRef.current) {
@@ -539,14 +708,11 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [flushDailyLog]);
 
-  // Keep todayKey rolled over cleanly at midnight
   useEffect(() => {
     const timer = setInterval(() => {
       const nowKey = getLocalDateKey();
       if (nowKey !== todayKeyRef.current) {
-        if (pendingFlushRef.current) {
-          flushDailyLog().catch(() => {});
-        }
+        if (pendingFlushRef.current) flushDailyLog().catch(() => {});
         todayKeyRef.current = nowKey;
         setTodayKey(nowKey);
         const existing = getMantraCountFromMaps(
@@ -562,7 +728,6 @@ export default function App() {
     return () => clearInterval(timer);
   }, [flushDailyLog]);
 
-  // Persist profile updates to Firestore
   const saveProfile = useCallback(async (patch) => {
     const currentUser = userRef.current;
     if (!currentUser) return null;
@@ -578,9 +743,7 @@ export default function App() {
     setProfile(next);
 
     const writePromise = setDoc(doc(db, 'profiles', currentUser.uid), next)
-      .then(() => {
-        setSyncState('saved');
-      })
+      .then(() => setSyncState('saved'))
       .catch((err) => {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
           setSyncState('offline');
@@ -600,7 +763,64 @@ export default function App() {
     return next;
   }, []);
 
-  // Auth listener + scoped Firestore listeners
+  // Upsert mantraGoals document preserving existing dailyGoal / sankalpa / reminder fields
+  const upsertMantraGoalDoc = useCallback(async (mantra, patch) => {
+    const currentUser = userRef.current;
+    if (!currentUser) return null;
+    const cleanMantra = String(mantra || profileRef.current.activeMantra).slice(0, 120);
+    const slug = getMantraSlug(cleanMantra);
+    const existing = mantraGoalsRef.current[slug] || {};
+    const goalDocId = `${currentUser.uid}_${slug}`;
+
+    const merged = {
+      ownerId: currentUser.uid,
+      mantra: cleanMantra,
+      dailyGoal: Math.max(
+        1,
+        Math.min(108000, Math.round(patch.dailyGoal ?? existing.dailyGoal ?? profileRef.current.dailyGoal ?? 108))
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const optFields = [
+      'sankalpaTarget',
+      'sankalpaDays',
+      'sankalpaStartDate',
+      'reminderEnabled',
+      'reminderTime',
+      'lastNotifiedDate',
+    ];
+    optFields.forEach((f) => {
+      if (f in patch) merged[f] = patch[f];
+      else if (f in existing) merged[f] = existing[f];
+    });
+
+    const nextGoals = { ...mantraGoalsRef.current, [slug]: merged };
+    mantraGoalsRef.current = nextGoals;
+    setMantraGoalsBySlug(nextGoals);
+
+    const writePromise = setDoc(doc(db, 'mantraGoals', goalDocId), merged)
+      .then(() => setSyncState('saved'))
+      .catch((err) => {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setSyncState('offline');
+          return;
+        }
+        setSyncState('idle');
+        handleFirestoreError(err, OperationType.WRITE, `mantraGoals/${goalDocId}`);
+      });
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncState('offline');
+      return merged;
+    }
+
+    setSyncState('saving');
+    await writePromise;
+    return merged;
+  }, []);
+
+  // Auth & Firestore listeners
   useEffect(() => {
     let unsubProfile = null;
     let unsubLogs = null;
@@ -608,22 +828,10 @@ export default function App() {
     let unsubMantraLogs = null;
 
     const cleanupListeners = () => {
-      if (unsubProfile) {
-        unsubProfile();
-        unsubProfile = null;
-      }
-      if (unsubLogs) {
-        unsubLogs();
-        unsubLogs = null;
-      }
-      if (unsubMantraGoals) {
-        unsubMantraGoals();
-        unsubMantraGoals = null;
-      }
-      if (unsubMantraLogs) {
-        unsubMantraLogs();
-        unsubMantraLogs = null;
-      }
+      if (unsubProfile) { unsubProfile(); unsubProfile = null; }
+      if (unsubLogs) { unsubLogs(); unsubLogs = null; }
+      if (unsubMantraGoals) { unsubMantraGoals(); unsubMantraGoals = null; }
+      if (unsubMantraLogs) { unsubMantraLogs(); unsubMantraLogs = null; }
     };
 
     const syncActiveCountFromRefs = () => {
@@ -680,19 +888,13 @@ export default function App() {
         (err) => handleFirestoreError(err, OperationType.GET, profilePath)
       );
 
-      const logsQuery = query(
-        collection(db, 'dailyLogs'),
-        where('ownerId', '==', currentUser.uid)
-      );
       unsubLogs = onSnapshot(
-        logsQuery,
+        query(collection(db, 'dailyLogs'), where('ownerId', '==', currentUser.uid)),
         (snap) => {
           const map = {};
           snap.forEach((docSnap) => {
             const data = docSnap.data();
-            if (data?.date) {
-              map[data.date] = data;
-            }
+            if (data?.date) map[data.date] = data;
           });
           logsByDateRef.current = map;
           setLogsByDate(map);
@@ -701,19 +903,13 @@ export default function App() {
         (err) => handleFirestoreError(err, OperationType.LIST, 'dailyLogs')
       );
 
-      const goalsQuery = query(
-        collection(db, 'mantraGoals'),
-        where('ownerId', '==', currentUser.uid)
-      );
       unsubMantraGoals = onSnapshot(
-        goalsQuery,
+        query(collection(db, 'mantraGoals'), where('ownerId', '==', currentUser.uid)),
         (snap) => {
           const map = {};
           snap.forEach((docSnap) => {
             const data = docSnap.data();
-            if (data?.mantra) {
-              map[getMantraSlug(data.mantra)] = data;
-            }
+            if (data?.mantra) map[getMantraSlug(data.mantra)] = data;
           });
           mantraGoalsRef.current = map;
           setMantraGoalsBySlug(map);
@@ -721,12 +917,8 @@ export default function App() {
         (err) => handleFirestoreError(err, OperationType.LIST, 'mantraGoals')
       );
 
-      const mantraLogsQuery = query(
-        collection(db, 'mantraLogs'),
-        where('ownerId', '==', currentUser.uid)
-      );
       unsubMantraLogs = onSnapshot(
-        mantraLogsQuery,
+        query(collection(db, 'mantraLogs'), where('ownerId', '==', currentUser.uid)),
         (snap) => {
           const map = {};
           snap.forEach((docSnap) => {
@@ -749,30 +941,55 @@ export default function App() {
     };
   }, []);
 
-  // Scheduled daily reminder checker (runs every 30s while open)
+  // Scheduled default + per-mantra reminder checker (also fires immediately when reopening app)
   useEffect(() => {
-    if (!user || !profile.notificationsEnabled) return;
-    const checkReminder = () => {
+    if (!user) return undefined;
+    const checkReminders = () => {
       const nowKey = getLocalDateKey();
       const nowHHMM = getCurrentHHMM();
-      const activeGoal = getMantraGoalFromMaps(
-        profileRef.current.activeMantra,
-        mantraGoalsRef.current,
-        profileRef.current.dailyGoal
-      );
-      if (
-        nowHHMM >= profile.reminderTime &&
-        profile.lastNotifiedDate !== nowKey &&
-        latestCountRef.current < activeGoal
-      ) {
-        saveProfile({ lastNotifiedDate: nowKey }).catch(() => {});
-        fireBrowserNotification('Nitya Japa Reminder', profile.reminderMessage || 'Time for your daily japa.');
+      const p = profileRef.current;
+
+      // Default daily reminder
+      if (p.notificationsEnabled) {
+        const activeGoal = getMantraGoalFromMaps(p.activeMantra, mantraGoalsRef.current, p.dailyGoal);
+        if (
+          nowHHMM >= p.reminderTime &&
+          p.lastNotifiedDate !== nowKey &&
+          latestCountRef.current < activeGoal
+        ) {
+          saveProfile({ lastNotifiedDate: nowKey }).catch(() => {});
+          fireBrowserNotification('Nitya Japa Reminder', p.reminderMessage || 'Time for your daily japa.');
+        }
       }
+
+      // Per-mantra reminder schedules
+      Object.values(mantraGoalsRef.current || {}).forEach((g) => {
+        if (!g?.reminderEnabled || !g?.reminderTime || !g?.mantra) return;
+        if (g.lastNotifiedDate === nowKey) return;
+        if (nowHHMM < g.reminderTime) return;
+        const mCount = getMantraCountFromMaps(g.mantra, nowKey, mantraLogsRef.current, logsByDateRef.current);
+        const mGoal = getMantraGoalFromMaps(g.mantra, mantraGoalsRef.current, p.dailyGoal);
+        if (mCount < mGoal) {
+          upsertMantraGoalDoc(g.mantra, { lastNotifiedDate: nowKey }).catch(() => {});
+          fireBrowserNotification(
+            `Time for ${g.mantra}`,
+            `${mCount.toLocaleString()} / ${mGoal.toLocaleString()} beads completed today.`
+          );
+        }
+      });
     };
-    checkReminder();
-    const timer = setInterval(checkReminder, 30000);
-    return () => clearInterval(timer);
-  }, [user, profile.notificationsEnabled, profile.reminderTime, profile.lastNotifiedDate, profile.dailyGoal, profile.reminderMessage, saveProfile, fireBrowserNotification]);
+
+    checkReminders();
+    const timer = setInterval(checkReminders, 30000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') checkReminders();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [user, profile.notificationsEnabled, profile.reminderTime, profile.lastNotifiedDate, profile.dailyGoal, profile.reminderMessage, saveProfile, upsertMantraGoalDoc, fireBrowserNotification]);
 
   const handleSignIn = useCallback(async () => {
     setAuthError('');
@@ -787,9 +1004,7 @@ export default function App() {
       return auth.currentUser;
     } catch (err) {
       const code = err?.code || '';
-      if (POPUP_ERROR_CODES.has(code) || isEmbedded) {
-        setShowOpenInBrowser(true);
-      }
+      if (POPUP_ERROR_CODES.has(code) || isEmbedded) setShowOpenInBrowser(true);
       if (code === 'auth/unauthorized-domain') {
         setAuthError('Sign-in domain is still propagating. Please wait a moment and reload.');
       } else if (code === 'auth/popup-blocked') {
@@ -802,10 +1017,6 @@ export default function App() {
       setSigningIn(false);
     }
   }, [isEmbedded]);
-
-  const handleInstallClick = useCallback(() => {
-    setShowInstallModal(true);
-  }, []);
 
   const handleCloseInstallModal = useCallback(() => {
     setShowInstallModal(false);
@@ -821,24 +1032,25 @@ export default function App() {
     installPrompt.prompt();
     try {
       const choice = await installPrompt.userChoice;
-      if (choice?.outcome === 'accepted') {
-        setShowInstallModal(false);
-      }
+      if (choice?.outcome === 'accepted') setShowInstallModal(false);
     } finally {
       setInstallPrompt(null);
     }
   }, [installPrompt]);
 
   const handleSignOut = async () => {
-    if (pendingFlushRef.current) {
-      await flushDailyLog().catch(() => {});
-    }
+    if (pendingFlushRef.current) await flushDailyLog().catch(() => {});
     await signOut(auth);
   };
 
   const activeMantraGoal = useMemo(
     () => getMantraGoalFromMaps(profile.activeMantra, mantraGoalsBySlug, profile.dailyGoal),
     [profile.activeMantra, mantraGoalsBySlug, profile.dailyGoal]
+  );
+
+  const mantraDisplay = useMemo(
+    () => getMantraDisplay(profile.activeMantra, script),
+    [profile.activeMantra, script]
   );
 
   const todayDateEntries = useMemo(
@@ -857,24 +1069,13 @@ export default function App() {
   const todayMantraEntries = useMemo(() => {
     const bySlug = { ...todayDateEntries };
     const activeSlug = getMantraSlug(profile.activeMantra);
-    if (!bySlug[activeSlug]) {
-      bySlug[activeSlug] = {
-        mantra: profile.activeMantra,
-        count: todayCount,
-        malas: Math.floor(todayCount / Math.max(1, profile.beadsPerMala)),
-        goal: activeMantraGoal,
-        goalMet: todayCount >= activeMantraGoal && todayCount > 0,
-      };
-    } else {
-      bySlug[activeSlug] = {
-        ...bySlug[activeSlug],
-        count: todayCount,
-        malas: Math.floor(todayCount / Math.max(1, profile.beadsPerMala)),
-        goal: activeMantraGoal,
-        goalMet: todayCount >= activeMantraGoal && todayCount > 0,
-      };
-    }
-    // Include any other mantra that has a custom daily limit set
+    bySlug[activeSlug] = {
+      mantra: profile.activeMantra,
+      count: todayCount,
+      malas: Math.floor(todayCount / Math.max(1, profile.beadsPerMala)),
+      goal: activeMantraGoal,
+      goalMet: todayCount >= activeMantraGoal && todayCount > 0,
+    };
     Object.entries(mantraGoalsBySlug).forEach(([slug, g]) => {
       if (g?.mantra && !bySlug[slug]) {
         const goal = getMantraGoalFromMaps(g.mantra, mantraGoalsBySlug, profile.dailyGoal);
@@ -899,9 +1100,55 @@ export default function App() {
     [todayMantraEntries]
   );
 
+  // Overall stats honoring streakRule ('any' vs 'all')
   const stats = useMemo(() => {
     const merged = { ...logsByDate };
-    if (combinedTodayCount > 0) {
+    if (streakRule === 'all') {
+      const trackedSlugs = Object.keys(mantraGoalsBySlug);
+      const allDates = new Set(Object.keys(merged));
+      Object.values(mantraLogsByKey).forEach((e) => e?.date && allDates.add(e.date));
+      allDates.add(todayKey);
+
+      allDates.forEach((d) => {
+        const entries = collectDateMantraEntries(
+          d,
+          mantraLogsByKey,
+          logsByDate,
+          mantraGoalsBySlug,
+          profile.dailyGoal,
+          profile.beadsPerMala
+        );
+        if (d === todayKey) {
+          const activeSlug = getMantraSlug(profile.activeMantra);
+          entries[activeSlug] = {
+            mantra: profile.activeMantra,
+            count: todayCount,
+            malas: Math.floor(todayCount / Math.max(1, profile.beadsPerMala)),
+            goal: activeMantraGoal,
+            goalMet: todayCount >= activeMantraGoal && todayCount > 0,
+          };
+        }
+        const requiredList = trackedSlugs.length > 0
+          ? trackedSlugs.map((slug) => {
+              const g = mantraGoalsBySlug[slug];
+              const existing = entries[slug];
+              return existing ? existing.count >= existing.goal && existing.count > 0 : false;
+            })
+          : Object.values(entries).map((e) => e.count >= e.goal && e.count > 0);
+        const allMet = requiredList.length > 0 && requiredList.every(Boolean);
+        const count = Object.values(entries).reduce((s, e) => s + (e.count || 0), 0);
+        if (merged[d] || count > 0) {
+          merged[d] = {
+            ...(merged[d] || {}),
+            date: d,
+            count,
+            malas: Object.values(entries).reduce((s, e) => s + (e.malas || 0), 0),
+            goal: merged[d]?.goal || activeMantraGoal,
+            goalMet: allMet,
+          };
+        }
+      });
+    } else if (combinedTodayCount > 0) {
       const anyMet = todayMantraEntries.some((e) => e.count > 0 && e.count >= e.goal);
       const totalMalasToday = todayMantraEntries.reduce((sum, e) => sum + (e.malas || 0), 0);
       merged[todayKey] = {
@@ -914,7 +1161,7 @@ export default function App() {
       };
     }
     return computeStreakStats(merged, todayKey);
-  }, [logsByDate, combinedTodayCount, todayMantraEntries, todayKey, activeMantraGoal]);
+  }, [logsByDate, mantraLogsByKey, mantraGoalsBySlug, streakRule, combinedTodayCount, todayMantraEntries, todayKey, todayCount, profile.activeMantra, profile.dailyGoal, profile.beadsPerMala, activeMantraGoal]);
 
   const requestNotificationPermission = useCallback(async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
@@ -927,72 +1174,85 @@ export default function App() {
     }
   }, []);
 
-  const handleCount = useCallback(async () => {
-    if (!userRef.current) {
-      const signedIn = await handleSignIn();
-      if (!signedIn) return;
-    }
-
-    const activeProfile = profileRef.current;
-    const activeMantra = activeProfile.activeMantra;
-    const mantraGoal = getMantraGoalFromMaps(activeMantra, mantraGoalsRef.current, activeProfile.dailyGoal);
-    const prev = latestCountRef.current;
-    if (prev >= 108000) return;
-    const next = prev + 1;
-    latestCountRef.current = next;
-    setTodayCount(next);
-    setPulseKey((k) => k + 1);
-
-    const malaSize = Math.max(1, activeProfile.beadsPerMala);
-    const completedMala = next > 0 && next % malaSize === 0;
-    const justMetGoal = prev < mantraGoal && next >= mantraGoal;
-
-    if (activeProfile.soundEnabled) {
-      if (justMetGoal || completedMala) {
-        playSingingBowl(justMetGoal);
-      } else {
-        playBeadTap();
+  const addBeads = useCallback(
+    async (delta, { isBulk = false } = {}) => {
+      if (!userRef.current) {
+        const signedIn = await handleSignIn();
+        if (!signedIn) return;
       }
-    }
+      const amount = Math.max(1, Math.round(delta));
+      const activeProfile = profileRef.current;
+      const activeMantra = activeProfile.activeMantra;
+      const mantraGoal = getMantraGoalFromMaps(activeMantra, mantraGoalsRef.current, activeProfile.dailyGoal);
+      const prev = latestCountRef.current;
+      if (prev >= 108000) return;
+      const next = Math.min(108000, prev + amount);
+      latestCountRef.current = next;
+      setTodayCount(next);
+      setPulseKey((k) => k + 1);
 
-    if (activeProfile.hapticsEnabled && typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate(justMetGoal ? [40, 60, 80] : completedMala ? [30, 40, 30] : 15);
-    }
-
-    if (justMetGoal) {
-      const projectedLogs = {
-        ...logsByDateRef.current,
-        [todayKeyRef.current]: { date: todayKeyRef.current, count: next, goalMet: true },
-      };
-      const projectedStreak = computeStreakStats(projectedLogs, todayKeyRef.current).currentStreak;
-      const hitMilestone = STREAK_MILESTONES.find((m) => m.days === projectedStreak);
-
-      if (activeProfile.notifyGoalComplete) {
-        fireBrowserNotification(
-          'Daily Limit Complete!',
-          `"${activeMantra}" reached ${next.toLocaleString()} beads today. Streak: ${projectedStreak} ${projectedStreak === 1 ? 'day' : 'days'}.`
-        );
+      if (!isBulk) {
+        if (!sessionRunning) setSessionRunning(true);
+        setSessionBeads((b) => b + amount);
       }
-      if (hitMilestone && activeProfile.notifyStreakMilestone) {
-        setTimeout(() => {
+
+      const malaSize = Math.max(1, activeProfile.beadsPerMala);
+      const prevMalas = Math.floor(prev / malaSize);
+      const nextMalas = Math.floor(next / malaSize);
+      const completedMala = nextMalas > prevMalas;
+      const justMetGoal = prev < mantraGoal && next >= mantraGoal;
+
+      if (activeProfile.soundEnabled) {
+        if (justMetGoal || completedMala) {
+          playSingingBowl(justMetGoal, soundPackRef.current);
+        } else {
+          playBeadTap(soundPackRef.current);
+        }
+      }
+
+      if (activeProfile.hapticsEnabled && typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate(justMetGoal ? [40, 60, 80] : completedMala ? [30, 40, 30] : 15);
+      }
+
+      if (justMetGoal) {
+        const projectedLogs = {
+          ...logsByDateRef.current,
+          [todayKeyRef.current]: { date: todayKeyRef.current, count: next, goalMet: true },
+        };
+        const projectedStreak = computeStreakStats(projectedLogs, todayKeyRef.current).currentStreak;
+        const hitMilestone = STREAK_MILESTONES.find((m) => m.days === projectedStreak);
+        if (activeProfile.notifyGoalComplete) {
           fireBrowserNotification(
-            `${hitMilestone.days}-Day Streak Milestone!`,
-            `${hitMilestone.label} unlocked. Beautiful consistency.`
+            'Daily Limit Complete!',
+            `"${activeMantra}" reached ${next.toLocaleString()} beads today. Streak: ${projectedStreak} ${projectedStreak === 1 ? 'day' : 'days'}.`
           );
-        }, 600);
+        }
+        if (hitMilestone && activeProfile.notifyStreakMilestone) {
+          setTimeout(() => {
+            fireBrowserNotification(
+              `${hitMilestone.days}-Day Streak Milestone!`,
+              `${hitMilestone.label} unlocked. Beautiful consistency.`
+            );
+          }, 600);
+        }
+      } else if (completedMala && activeProfile.notifyMalaComplete) {
+        showToast(`Mala ${nextMalas} complete (${next.toLocaleString()} beads today)`, 'success');
+      } else if (isBulk) {
+        showToast(`Added +${amount.toLocaleString()} beads to "${activeMantra}"`, 'success');
       }
-    } else if (completedMala && activeProfile.notifyMalaComplete) {
-      const malaNum = Math.floor(next / malaSize);
-      showToast(`Mala ${malaNum} complete (${next} beads today)`, 'success');
-    }
 
-    scheduleFlush(completedMala || justMetGoal, {
-      mantra: activeMantra,
-      dateKey: todayKeyRef.current,
-      count: next,
-      goal: mantraGoal,
-    });
-  }, [handleSignIn, fireBrowserNotification, showToast, scheduleFlush]);
+      scheduleFlush(isBulk || completedMala || justMetGoal, {
+        mantra: activeMantra,
+        dateKey: todayKeyRef.current,
+        count: next,
+        goal: mantraGoal,
+      });
+    },
+    [handleSignIn, sessionRunning, fireBrowserNotification, showToast, scheduleFlush]
+  );
+
+  const handleCount = useCallback(() => addBeads(1, { isBulk: false }), [addBeads]);
+  const handleBulkAdd = useCallback((amount) => addBeads(amount, { isBulk: true }), [addBeads]);
 
   const handleUndo = useCallback(async () => {
     if (!userRef.current) {
@@ -1006,6 +1266,7 @@ export default function App() {
     const next = latestCountRef.current - 1;
     latestCountRef.current = next;
     setTodayCount(next);
+    setSessionBeads((b) => Math.max(0, b - 1));
     scheduleFlush(true, {
       mantra: activeMantra,
       dateKey: todayKeyRef.current,
@@ -1025,61 +1286,30 @@ export default function App() {
     showToast(`Reset today's count for "${activeMantra}"`);
   }, [flushDailyLog, showToast]);
 
-  // Keyboard shortcut: Space to chant on Chant tab
+  // Keyboard shortcut: Space to chant
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (activeTab !== 'chant') return;
+      if (activeTab !== 'chant' && !focusOpen) return;
       const tag = e.target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'button' || tag === 'select') return;
       if (e.code === 'Space') {
         e.preventDefault();
         handleCount();
+      } else if (e.code === 'Escape' && focusOpen) {
+        setFocusOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, handleCount]);
+  }, [activeTab, focusOpen, handleCount]);
 
   const handleUpdateMantraGoal = useCallback(
     async (mantra, newGoalBeads) => {
-      const currentUser = userRef.current;
-      if (!currentUser) return;
       const cleanMantra = String(mantra || profileRef.current.activeMantra).slice(0, 120);
       const goal = Math.max(1, Math.min(108000, Math.round(newGoalBeads)));
       const slug = getMantraSlug(cleanMantra);
-      const goalDocId = `${currentUser.uid}_${slug}`;
-      const goalPayload = {
-        ownerId: currentUser.uid,
-        mantra: cleanMantra,
-        dailyGoal: goal,
-        updatedAt: new Date().toISOString(),
-      };
+      await upsertMantraGoalDoc(cleanMantra, { dailyGoal: goal });
 
-      const nextGoals = { ...mantraGoalsRef.current, [slug]: goalPayload };
-      mantraGoalsRef.current = nextGoals;
-      setMantraGoalsBySlug(nextGoals);
-
-      const writeGoalPromise = setDoc(doc(db, 'mantraGoals', goalDocId), goalPayload)
-        .then(() => {
-          setSyncState('saved');
-        })
-        .catch((err) => {
-          if (typeof navigator !== 'undefined' && !navigator.onLine) {
-            setSyncState('offline');
-            return;
-          }
-          setSyncState('idle');
-          handleFirestoreError(err, OperationType.WRITE, `mantraGoals/${goalDocId}`);
-        });
-
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setSyncState('offline');
-      } else {
-        setSyncState('saving');
-        await writeGoalPromise;
-      }
-
-      // If this mantra already has a count today (or is the active mantra), keep its today log & summary aligned
       const countForMantra =
         cleanMantra === profileRef.current.activeMantra
           ? latestCountRef.current
@@ -1087,10 +1317,26 @@ export default function App() {
       if (countForMantra > 0 || mantraLogsRef.current[`${todayKeyRef.current}_${slug}`]) {
         await flushDailyLog(countForMantra, goal, cleanMantra, todayKeyRef.current);
       }
-
       showToast(`Daily limit for "${cleanMantra}" set to ${goal.toLocaleString()} beads`, 'success');
     },
-    [flushDailyLog, showToast]
+    [upsertMantraGoalDoc, flushDailyLog, showToast]
+  );
+
+  const handleUpdateMantraMeta = useCallback(
+    async (mantra, patch) => {
+      await upsertMantraGoalDoc(mantra, patch);
+      if ('sankalpaTarget' in patch) {
+        showToast(
+          patch.sankalpaTarget > 0
+            ? `Sankalpa saved for "${mantra}"`
+            : `Sankalpa cleared for "${mantra}"`,
+          'success'
+        );
+      } else if ('reminderEnabled' in patch || 'reminderTime' in patch) {
+        showToast(`Reminder updated for "${mantra}"`, 'success');
+      }
+    },
+    [upsertMantraGoalDoc, showToast]
   );
 
   const handleUpdateGoal = async (newGoalBeads) => {
@@ -1110,9 +1356,7 @@ export default function App() {
       showToast(`Already chanting "${mantra}"`);
       return;
     }
-    if (pendingFlushRef.current) {
-      await flushDailyLog().catch(() => {});
-    }
+    if (pendingFlushRef.current) await flushDailyLog().catch(() => {});
     setConfirmReset(false);
     const nextCount = getMantraCountFromMaps(
       mantra,
@@ -1127,9 +1371,7 @@ export default function App() {
   };
 
   const handleAddCustomMantra = async (mantra, initialGoal = null) => {
-    if (pendingFlushRef.current) {
-      await flushDailyLog().catch(() => {});
-    }
+    if (pendingFlushRef.current) await flushDailyLog().catch(() => {});
     setConfirmReset(false);
     const existing = profileRef.current.customMantras.includes(mantra)
       ? profileRef.current.customMantras
@@ -1154,9 +1396,7 @@ export default function App() {
     const nextList = profileRef.current.customMantras.filter((m) => m !== mantra);
     const patch = { customMantras: nextList };
     if (profileRef.current.activeMantra === mantra) {
-      if (pendingFlushRef.current) {
-        await flushDailyLog().catch(() => {});
-      }
+      if (pendingFlushRef.current) await flushDailyLog().catch(() => {});
       const fallback = 'Om Namah Shivaya';
       patch.activeMantra = fallback;
       const fallbackCount = getMantraCountFromMaps(
@@ -1178,12 +1418,23 @@ export default function App() {
     fireBrowserNotification('Nitya Japa', profile.reminderMessage || 'Time for your daily japa.');
   };
 
+  const handleExportCsv = useCallback(() => {
+    const count = exportHistoryAsCsv({ mantraLogsByKey, logsByDate });
+    showToast(`Exported ${count} rows to CSV`, 'success');
+  }, [mantraLogsByKey, logsByDate, showToast]);
+
+  const handleExportJson = useCallback(() => {
+    exportHistoryAsJson({ profile, logsByDate, mantraLogsByKey, mantraGoalsBySlug });
+    showToast('Backup exported to JSON', 'success');
+  }, [profile, logsByDate, mantraLogsByKey, mantraGoalsBySlug, showToast]);
+
   const beadsPerMala = Math.max(1, profile.beadsPerMala);
   const completedMalasToday = Math.floor(todayCount / beadsPerMala);
   const beadsInMala = todayCount === 0 ? 0 : todayCount % beadsPerMala === 0 ? beadsPerMala : todayCount % beadsPerMala;
   const goalPct = activeMantraGoal > 0 ? Math.min(100, Math.round((todayCount / activeMantraGoal) * 100)) : 0;
   const goalMet = todayCount >= activeMantraGoal && todayCount > 0;
   const remaining = Math.max(0, activeMantraGoal - todayCount);
+  const pace = sessionSeconds >= 10 ? Math.round((sessionBeads / sessionSeconds) * 60) : 0;
 
   return (
     <div>
@@ -1226,7 +1477,7 @@ export default function App() {
             {!isStandalone && (
               <button
                 type="button"
-                onClick={handleInstallClick}
+                onClick={() => setShowInstallModal(true)}
                 aria-label="Install app"
                 className="h-9 px-2.5 sm:px-3 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
@@ -1238,12 +1489,20 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              aria-label="Toggle theme"
-              className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors"
+              onClick={cycleTheme}
+              aria-label={`Switch theme (current: ${theme})`}
+              title={`Theme: ${theme.toUpperCase()} (tap to cycle Light / Dark / AMOLED)`}
+              className="h-9 px-2.5 rounded-full flex items-center justify-center gap-1 cursor-pointer transition-colors text-[11px] font-semibold"
               style={{ background: 'var(--bg-soft)', color: 'var(--text)' }}
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {theme === 'light' ? (
+                <Moon className="w-4 h-4" />
+              ) : theme === 'dark' ? (
+                <Sparkles className="w-4 h-4" />
+              ) : (
+                <Sun className="w-4 h-4" />
+              )}
+              <span className="hidden md:inline capitalize">{theme === 'amoled' ? 'OLED' : theme}</span>
             </button>
 
             {user ? (
@@ -1301,7 +1560,6 @@ export default function App() {
 
       {/* Main Content */}
       <main className="max-w-5xl w-full mx-auto safe-x main-safe-pad">
-        {/* Offline status notice */}
         {!isOnline && (
           <div
             role="status"
@@ -1312,7 +1570,7 @@ export default function App() {
             <span>You&apos;re offline — keep chanting. Your counts and settings save locally and sync when you&apos;re back online.</span>
           </div>
         )}
-        {/* Auth banner if error or embedded preview */}
+
         {(authError || (showOpenInBrowser && !user)) && (
           <div
             className="mb-4 rounded-2xl p-3.5 text-xs flex flex-wrap items-center justify-between gap-2"
@@ -1334,7 +1592,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Tablet & Desktop Navigation Tabs */}
+        {/* Tablet & Desktop Tabs */}
         <nav
           className="hidden sm:grid grid-cols-4 gap-1 p-1 rounded-2xl mb-6 max-w-xl mx-auto"
           style={{ background: 'var(--bg-soft)', border: '1px solid var(--border)' }}
@@ -1366,8 +1624,8 @@ export default function App() {
         </nav>
 
         {activeTab === 'chant' && (
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(340px,400px)] gap-5 lg:gap-10 items-center animate-float-in lg:pt-4">
-            {/* Interactive Mala Ring Column */}
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(340px,400px)] gap-5 lg:gap-10 items-center animate-float-in lg:pt-2">
+            {/* Mala Ring */}
             <div className="flex flex-col items-center order-2 lg:order-1">
               <MalaRing
                 beadsInMala={beadsInMala}
@@ -1377,33 +1635,86 @@ export default function App() {
                 onTap={handleCount}
                 pulseKey={pulseKey}
                 goalMet={goalMet}
+                malaTheme={malaTheme}
               />
             </div>
 
-            {/* Mantra, Goal & Controls Column */}
-            <div className="flex flex-col items-center lg:items-stretch space-y-4 sm:space-y-5 order-1 lg:order-2 w-full max-w-md mx-auto lg:max-w-none">
-              {/* Active Mantra Pill */}
+            {/* Right Column: Mantra + Timer + Controls */}
+            <div className="flex flex-col items-center lg:items-stretch space-y-4 order-1 lg:order-2 w-full max-w-md mx-auto lg:max-w-none">
+              {/* Active Mantra Card with script & optional meaning */}
               <button
                 type="button"
                 onClick={() => setActiveTab('mantras')}
-                className="w-full text-center lg:text-left px-5 py-3 rounded-2xl cursor-pointer transition-colors"
+                className="w-full text-center lg:text-left px-5 py-3.5 rounded-2xl cursor-pointer transition-colors"
                 style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
               >
-                <div className="text-[10px] uppercase tracking-[0.2em] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                  Active Mantra
+                <div className="flex items-center justify-center lg:justify-between gap-2">
+                  <div className="text-[10px] uppercase tracking-[0.2em] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    Active Mantra
+                  </div>
+                  {wakeLockActive && (
+                    <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold" style={{ color: 'var(--sage)' }}>
+                      <Lock className="w-2.5 h-2.5" />
+                      Awake
+                    </span>
+                  )}
                 </div>
-                <div className="font-serif-display text-xl sm:text-2xl font-semibold truncate">
-                  {profile.activeMantra}
+                <div className="font-serif-display text-xl sm:text-2xl font-semibold truncate mt-0.5">
+                  {mantraDisplay.primary}
                 </div>
+                {mantraDisplay.subtitle && (
+                  <div className="text-xs font-medium truncate" style={{ color: 'var(--text-muted)' }}>
+                    {mantraDisplay.subtitle}
+                  </div>
+                )}
+                {showMeaning && mantraDisplay.meaning && (
+                  <div className="text-[11px] italic mt-1 line-clamp-2" style={{ color: 'var(--text-muted)' }}>
+                    {mantraDisplay.meaning}
+                  </div>
+                )}
               </button>
 
-              {/* Sign-in Prompt for Guests */}
+              {/* Sitting Timer & Pace Pill */}
+              <div
+                className="w-full rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs tabular-nums"
+                style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Timer className="w-3.5 h-3.5 shrink-0" style={{ color: sessionRunning ? 'var(--sage)' : 'var(--text-muted)' }} />
+                  <span className="font-semibold">{formatTimer(sessionSeconds)}</span>
+                  <span className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                    {sessionBeads} beads{pace > 0 ? ` · ${pace}/min` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSessionRunning((r) => !r)}
+                    aria-label={sessionRunning ? 'Pause session timer' : 'Start session timer'}
+                    className="p-1.5 rounded-lg cursor-pointer"
+                    style={{ background: 'var(--bg-soft)', color: 'var(--text)' }}
+                  >
+                    {sessionRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetSessionTimer}
+                    aria-label="Reset session timer"
+                    className="p-1.5 rounded-lg cursor-pointer"
+                    style={{ background: 'var(--bg-soft)', color: 'var(--text-muted)' }}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Guest Sign-In Card */}
               {authReady && !user && (
                 <div
                   className="w-full rounded-2xl p-4 text-center lg:text-left"
                   style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
                 >
-                  <p className="text-sm font-medium">Sign in with Google to save your daily limit, progress, streaks, and reminders.</p>
+                  <p className="text-sm font-medium">Sign in with Google to save your daily limits, progress, streaks, sankalpas, and reminders.</p>
                   <button
                     type="button"
                     onClick={handleSignIn}
@@ -1430,7 +1741,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* Daily Limit & Streak Strip (shown below ring on mobile/tablet via order, inside right column on lg) */}
+              {/* Desktop Goal Card */}
               <div
                 className="hidden lg:block w-full rounded-2xl p-4 space-y-3"
                 style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
@@ -1484,45 +1795,61 @@ export default function App() {
               </div>
 
               {/* Desktop Quick Controls */}
-              <div className="hidden lg:flex flex-wrap items-center gap-2.5">
+              <div className="hidden lg:flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFocusOpen(true)}
+                  className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer text-white"
+                  style={{ background: 'var(--accent)' }}
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  Focus Mode
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkAddOpen(true)}
+                  className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  +1 Mala / Add
+                </button>
                 <button
                   type="button"
                   onClick={handleUndo}
                   disabled={todayCount === 0}
-                  className="px-4 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                  className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                   style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
                 >
                   <Undo2 className="w-3.5 h-3.5" />
                   Undo
                 </button>
-
                 <button
                   type="button"
                   onClick={() => (user ? saveProfile({ soundEnabled: !profile.soundEnabled }) : handleSignIn())}
-                  className="px-4 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                   style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
                 >
                   {profile.soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                  {profile.soundEnabled ? 'Sound On' : 'Muted'}
+                  {profile.soundEnabled ? 'Sound' : 'Muted'}
                 </button>
-
                 {!confirmReset ? (
                   <button
                     type="button"
                     onClick={() => setConfirmReset(true)}
                     disabled={todayCount === 0}
-                    className="px-4 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                    className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                     style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    Reset Today
+                    Reset
                   </button>
                 ) : (
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={handleResetToday}
-                      className="px-3.5 py-2.5 rounded-full text-xs font-semibold text-white cursor-pointer"
+                      className="px-3 py-2 rounded-full text-xs font-semibold text-white cursor-pointer"
                       style={{ background: 'var(--danger)' }}
                     >
                       Confirm Reset
@@ -1530,7 +1857,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setConfirmReset(false)}
-                      className="px-3 py-2.5 rounded-full text-xs font-medium cursor-pointer"
+                      className="px-3 py-2 rounded-full text-xs font-medium cursor-pointer"
                       style={{ background: 'var(--bg-soft)' }}
                     >
                       Cancel
@@ -1547,7 +1874,7 @@ export default function App() {
               )}
             </div>
 
-            {/* Mobile & Tablet Goal Card + Quick Controls below Mala Ring */}
+            {/* Mobile & Tablet Goal Card + Quick Controls */}
             <div className="lg:hidden order-3 w-full max-w-md mx-auto space-y-4">
               <div
                 className="w-full rounded-2xl p-4 space-y-3"
@@ -1601,45 +1928,61 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFocusOpen(true)}
+                  className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer text-white"
+                  style={{ background: 'var(--accent)' }}
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  Focus
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkAddOpen(true)}
+                  className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  + Add
+                </button>
                 <button
                   type="button"
                   onClick={handleUndo}
                   disabled={todayCount === 0}
-                  className="px-4 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                  className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                   style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
                 >
                   <Undo2 className="w-3.5 h-3.5" />
                   Undo
                 </button>
-
                 <button
                   type="button"
                   onClick={() => (user ? saveProfile({ soundEnabled: !profile.soundEnabled }) : handleSignIn())}
-                  className="px-4 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                   style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
                 >
                   {profile.soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                  {profile.soundEnabled ? 'Sound On' : 'Muted'}
+                  {profile.soundEnabled ? 'Sound' : 'Muted'}
                 </button>
-
                 {!confirmReset ? (
                   <button
                     type="button"
                     onClick={() => setConfirmReset(true)}
                     disabled={todayCount === 0}
-                    className="px-4 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                    className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                     style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    Reset Today
+                    Reset
                   </button>
                 ) : (
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={handleResetToday}
-                      className="px-3.5 py-2.5 rounded-full text-xs font-semibold text-white cursor-pointer"
+                      className="px-3 py-2 rounded-full text-xs font-semibold text-white cursor-pointer"
                       style={{ background: 'var(--danger)' }}
                     >
                       Confirm Reset
@@ -1647,7 +1990,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setConfirmReset(false)}
-                      className="px-3 py-2.5 rounded-full text-xs font-medium cursor-pointer"
+                      className="px-3 py-2 rounded-full text-xs font-medium cursor-pointer"
                       style={{ background: 'var(--bg-soft)' }}
                     >
                       Cancel
@@ -1671,6 +2014,12 @@ export default function App() {
             profile={profile}
             activeGoal={activeMantraGoal}
             todayMantraEntries={todayMantraEntries}
+            allMantras={allMantras}
+            mantraGoalsBySlug={mantraGoalsBySlug}
+            mantraLogsByKey={mantraLogsByKey}
+            getMantraGoal={getMantraGoal}
+            getMantraGoalEntry={getMantraGoalEntry}
+            getMantraLifetimeStats={getMantraLifetimeStats}
             onSelectMantra={handleSelectMantra}
             logsByDate={logsByDate}
             stats={stats}
@@ -1678,18 +2027,31 @@ export default function App() {
             onUpdateGoal={handleUpdateGoal}
             onRequireSignIn={handleSignIn}
             user={user}
+            streakRule={streakRule}
+            onChangeStreakRule={handleChangeStreakRule}
+            onExportCsv={handleExportCsv}
+            onExportJson={handleExportJson}
           />
         )}
 
         {activeTab === 'reminders' && (
           <RemindersView
             profile={profile}
+            allMantras={allMantras}
+            getMantraGoalEntry={getMantraGoalEntry}
+            onUpdateMantraMeta={handleUpdateMantraMeta}
             onSavePreferences={saveProfile}
             onTestNotification={handleTestNotification}
             onRequireSignIn={handleSignIn}
             user={user}
             notificationPermission={notificationPermission}
             onRequestNotificationPermission={requestNotificationPermission}
+            soundPack={soundPack}
+            onChangeSoundPack={handleChangeSoundPack}
+            restIntervalMin={restIntervalMin}
+            onChangeRestInterval={handleChangeRestInterval}
+            wakeLockEnabled={wakeLockEnabled}
+            onToggleWakeLock={handleToggleWakeLock}
           />
         )}
 
@@ -1697,19 +2059,28 @@ export default function App() {
           <MantrasView
             profile={profile}
             getMantraGoal={getMantraGoal}
+            getMantraGoalEntry={getMantraGoalEntry}
             getTodayMantraCount={getTodayMantraCount}
+            getMantraLifetimeStats={getMantraLifetimeStats}
             onSelectMantra={handleSelectMantra}
             onAddCustomMantra={handleAddCustomMantra}
             onRemoveCustomMantra={handleRemoveCustomMantra}
             onUpdateMantraGoal={handleUpdateMantraGoal}
+            onUpdateMantraMeta={handleUpdateMantraMeta}
             onUpdateBeadsPerMala={handleUpdateBeadsPerMala}
             onRequireSignIn={handleSignIn}
             user={user}
+            script={script}
+            onChangeScript={handleChangeScript}
+            showMeaning={showMeaning}
+            onToggleShowMeaning={handleToggleShowMeaning}
+            malaTheme={malaTheme}
+            onChangeMalaTheme={handleChangeMalaTheme}
           />
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar */}
+      {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Primary navigation"
         className="sm:hidden fixed bottom-0 left-0 right-0 z-30 backdrop-blur-md"
@@ -1751,6 +2122,37 @@ export default function App() {
         </div>
       </nav>
 
+      {/* Full-Screen Eyes-Closed Focus Overlay */}
+      <FocusOverlay
+        open={focusOpen}
+        onClose={() => setFocusOpen(false)}
+        onTap={handleCount}
+        onUndo={handleUndo}
+        onQuickAddMala={() => handleBulkAdd(beadsPerMala)}
+        mantraDisplay={mantraDisplay}
+        showMeaning={showMeaning}
+        beadsInMala={beadsInMala}
+        beadsPerMala={beadsPerMala}
+        todayCount={todayCount}
+        dailyGoal={activeMantraGoal}
+        completedMalasToday={completedMalasToday}
+        goalMet={goalMet}
+        pulseKey={pulseKey}
+        wakeLockActive={wakeLockActive}
+        malaTheme={malaTheme}
+        sessionSeconds={sessionSeconds}
+        sessionBeads={sessionBeads}
+      />
+
+      {/* Quick-Add Mala / Bulk Count Modal */}
+      <BulkAddModal
+        open={bulkAddOpen}
+        onClose={() => setBulkAddOpen(false)}
+        mantra={profile.activeMantra}
+        beadsPerMala={beadsPerMala}
+        onAddCount={handleBulkAdd}
+      />
+
       {/* Install App Pop-up */}
       <InstallModal
         open={showInstallModal && !isStandalone}
@@ -1765,7 +2167,7 @@ export default function App() {
         <div
           key={toast.id}
           role="status"
-          className="fixed bottom-24 sm:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full text-xs font-semibold shadow-lg animate-float-in max-w-[90vw] truncate"
+          className="fixed bottom-24 sm:bottom-6 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-full text-xs font-semibold shadow-lg animate-float-in max-w-[90vw] truncate"
           style={{
             background: toast.tone === 'success' ? 'var(--sage)' : 'var(--text)',
             color: '#fff',
