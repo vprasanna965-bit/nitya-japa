@@ -24,6 +24,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Settings,
   Sparkles,
   Sun,
   Timer,
@@ -36,6 +37,8 @@ import { auth, db, googleProvider, handleFirestoreError, OperationType } from '.
 import MalaRing from './components/MalaRing.jsx';
 import FocusOverlay from './components/FocusOverlay.jsx';
 import BulkAddModal from './components/BulkAddModal.jsx';
+import SettingsModal from './components/SettingsModal.jsx';
+import FirstLaunchSplash from './components/FirstLaunchSplash.jsx';
 import ProgressView from './components/ProgressView.jsx';
 import RemindersView from './components/RemindersView.jsx';
 import MantrasView from './components/MantrasView.jsx';
@@ -259,6 +262,18 @@ export default function App() {
     );
   });
   const [showInstallModal, setShowInstallModal] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showFirstLaunchSplash, setShowFirstLaunchSplash] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const standalone =
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.navigator?.standalone === true;
+    return standalone && !readPref('installed_refresh_splash_seen', false);
+  });
+
+  const handleMarkFirstLaunchSeen = useCallback(() => {
+    writePref('installed_refresh_splash_seen', true);
+  }, []);
 
   const isIos = useMemo(() => {
     if (typeof navigator === 'undefined') return false;
@@ -360,6 +375,9 @@ export default function App() {
       setInstallPrompt(null);
       setIsStandalone(true);
       setShowInstallModal(false);
+      if (!readPref('installed_refresh_splash_seen', false)) {
+        setShowFirstLaunchSplash(true);
+      }
     };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -1505,6 +1523,17 @@ export default function App() {
               <span className="hidden md:inline capitalize">{theme === 'amoled' ? 'OLED' : theme}</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Open settings"
+              title="Settings"
+              className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors"
+              style={{ background: 'var(--bg-soft)', color: 'var(--text)' }}
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+
             {user ? (
               <div className="flex items-center gap-1.5 sm:gap-2 pl-1 pr-1.5 sm:pr-2 py-1 rounded-full" style={{ background: 'var(--bg-soft)' }}>
                 {user.photoURL ? (
@@ -2155,11 +2184,26 @@ export default function App() {
 
       {/* Install App Pop-up */}
       <InstallModal
-        open={showInstallModal && !isStandalone}
+        open={showInstallModal && !isStandalone && !showFirstLaunchSplash}
         onClose={handleCloseInstallModal}
         onInstall={handleNativeInstall}
         canPromptNative={Boolean(installPrompt)}
         isIos={isIos}
+      />
+
+      {/* Separate Settings Modal (with Refresh app) */}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+      />
+
+      {/* One-Time First-Launch Loading Screen (after downloading/installing) */}
+      <FirstLaunchSplash
+        open={showFirstLaunchSplash}
+        onDone={() => setShowFirstLaunchSplash(false)}
+        onMarkSeen={handleMarkFirstLaunchSeen}
       />
 
       {/* Toast Notification */}
