@@ -14,6 +14,12 @@ app.get('/sw.js', (_req, res) => {
   res.sendFile(path.join(distDir, 'sw.js'));
 });
 
+app.get('/.well-known/assetlinks.json', (_req, res) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.sendFile(path.join(distDir, '.well-known', 'assetlinks.json'));
+});
+
 app.get('/manifest.webmanifest', (_req, res) => {
   res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');

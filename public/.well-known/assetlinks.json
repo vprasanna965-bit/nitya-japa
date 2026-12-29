@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "run.cloud.nityajapa",
+      "sha256_cert_fingerprints": [
+        "00:70:EB:7D:30:BB:58:D5:01:F3:D5:76:F2:E3:79:A5:D5:35:3E:32:BF:81:28:66:70:77:70:E3:AC:16:22:6B"
+      ]
+    }
+  }
+]
