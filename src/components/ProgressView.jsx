@@ -11,6 +11,9 @@ import { STREAK_MILESTONES } from '../utils/streaks.js';
 
 export default function ProgressView({
   profile,
+  activeGoal,
+  todayMantraEntries,
+  onSelectMantra,
   logsByDate,
   stats,
   todayCount,
@@ -21,7 +24,7 @@ export default function ProgressView({
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalMode, setGoalMode] = useState('malas'); // 'malas' | 'beads'
   const [goalInput, setGoalInput] = useState(
-    String(Math.max(1, Math.round(profile.dailyGoal / profile.beadsPerMala)))
+    String(Math.max(1, Math.round(activeGoal / profile.beadsPerMala)))
   );
   const [savingGoal, setSavingGoal] = useState(false);
   const [goalError, setGoalError] = useState('');
@@ -32,8 +35,8 @@ export default function ProgressView({
 
   const maxBar = useMemo(() => {
     const counts = last14Dates.map((d) => logsByDate[d]?.count || 0);
-    return Math.max(profile.dailyGoal, ...counts, 1);
-  }, [last14Dates, logsByDate, profile.dailyGoal]);
+    return Math.max(activeGoal, ...counts, 1);
+  }, [last14Dates, logsByDate, activeGoal]);
 
   const recentLogs = useMemo(() => {
     return Object.values(logsByDate)
@@ -44,12 +47,12 @@ export default function ProgressView({
 
   const openEditor = () => {
     setGoalError('');
-    if (profile.dailyGoal % profile.beadsPerMala === 0) {
+    if (activeGoal % profile.beadsPerMala === 0) {
       setGoalMode('malas');
-      setGoalInput(String(profile.dailyGoal / profile.beadsPerMala));
+      setGoalInput(String(activeGoal / profile.beadsPerMala));
     } else {
       setGoalMode('beads');
-      setGoalInput(String(profile.dailyGoal));
+      setGoalInput(String(activeGoal));
     }
     setEditingGoal(true);
   };
@@ -82,8 +85,8 @@ export default function ProgressView({
     }
   };
 
-  const pct = profile.dailyGoal > 0 ? Math.min(100, Math.round((todayCount / profile.dailyGoal) * 100)) : 0;
-  const remaining = Math.max(0, profile.dailyGoal - todayCount);
+  const pct = activeGoal > 0 ? Math.min(100, Math.round((todayCount / activeGoal) * 100)) : 0;
+  const remaining = Math.max(0, activeGoal - todayCount);
   const effectiveBest = Math.max(stats.bestStreak, stats.currentStreak);
 
   return (
@@ -164,12 +167,12 @@ export default function ProgressView({
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>
               <Target className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-              Today&apos;s Daily Limit
+              {profile.activeMantra}
             </div>
             <div className="flex items-baseline gap-2 tabular-nums">
               <span className="font-serif-display text-3xl font-semibold">{todayCount.toLocaleString()}</span>
               <span className="text-sm" style={{ color: 'var(--text-muted)' }}>
-                / {profile.dailyGoal.toLocaleString()} beads
+                / {activeGoal.toLocaleString()} beads
               </span>
             </div>
           </div>
@@ -303,6 +306,61 @@ export default function ProgressView({
         )}
       </div>
 
+      {/* Today by Mantra breakdown */}
+      {todayMantraEntries && todayMantraEntries.length > 0 && (
+        <div
+          className="rounded-2xl p-4 sm:p-5"
+          style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
+        >
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h3 className="text-sm font-semibold">Today by Mantra</h3>
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Tap to switch
+            </span>
+          </div>
+          <div className="space-y-3">
+            {todayMantraEntries.map((entry) => {
+              const entryPct = entry.goal > 0 ? Math.min(100, Math.round((entry.count / entry.goal) * 100)) : 0;
+              const isCurrent = entry.mantra === profile.activeMantra;
+              return (
+                <button
+                  key={entry.mantra}
+                  type="button"
+                  onClick={() => onSelectMantra(entry.mantra)}
+                  className="w-full text-left rounded-xl p-3 cursor-pointer transition-colors"
+                  style={{
+                    background: isCurrent ? 'var(--accent-soft)' : 'var(--bg-soft)',
+                    border: isCurrent ? '1px solid var(--accent)' : '1px solid transparent',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="text-sm font-semibold truncate">{entry.mantra}</span>
+                    <span
+                      className="text-xs font-semibold tabular-nums shrink-0 flex items-center gap-1"
+                      style={{ color: entry.goalMet ? 'var(--sage)' : 'var(--text)' }}
+                    >
+                      {entry.goalMet && <CheckCircle2 className="w-3.5 h-3.5" />}
+                      {entry.count.toLocaleString()} / {entry.goal.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-elevated)' }}>
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${entryPct}%`,
+                        background: entry.goalMet
+                          ? 'var(--sage)'
+                          : 'linear-gradient(90deg, var(--accent), var(--gold))',
+                      }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
       {/* 14-day Bar Chart */}
       <div
@@ -315,7 +373,7 @@ export default function ProgressView({
             Last 14 Days
           </div>
           <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            Dashed line = daily limit ({profile.dailyGoal})
+            Dashed line = daily limit ({activeGoal})
           </span>
         </div>
 
@@ -325,7 +383,7 @@ export default function ProgressView({
             <div
               className="absolute left-0 right-0 border-t border-dashed pointer-events-none"
               style={{
-                bottom: `${Math.min(100, (profile.dailyGoal / maxBar) * 100)}%`,
+                bottom: `${Math.min(100, (activeGoal / maxBar) * 100)}%`,
                 borderColor: 'var(--gold)',
                 opacity: 0.75,
               }}

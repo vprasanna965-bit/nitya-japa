@@ -29,6 +29,22 @@ rules_version = '2';
 //   - mantra: string (required, size 1..120)
 //   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..40)
 //
+// Collection mantraGoals (ID: {userId}_{mantraSlug}):
+//   - ownerId: string (required, immutable, equals request.auth.uid, size 1..128)
+//   - mantra: string (required, immutable, size 1..120)
+//   - dailyGoal: int (required, 1..108000)
+//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..40)
+//
+// Collection mantraLogs (ID: {userId}_{YYYY-MM-DD}_{mantraSlug}):
+//   - ownerId: string (required, immutable, equals request.auth.uid, size 1..128)
+//   - date: string (required, immutable, valid YYYY-MM-DD)
+//   - mantra: string (required, immutable, size 1..120)
+//   - count: int (required, 0..108000)
+//   - malas: int (required, 0..1000, must satisfy malas <= count)
+//   - goal: int (required, 1..108000)
+//   - goalMet: bool (required, must equal count >= goal)
+//   - updatedAt: string (required, strict ISO 8601 UTC timestamp, size 20..40)
+//
 // Access Matrix:
 //   - profiles/{userId}:
 //       get, delete: owner only (request.auth.uid == userId)
@@ -39,6 +55,14 @@ rules_version = '2';
 //       get, list, delete: owner only (resource.data.ownerId == request.auth.uid)
 //       create: authenticated owner only, logId == uid + '_' + date, valid schema
 //       update: owner only, ownerId & date immutable, valid schema
+//   - mantraGoals/{goalId}:
+//       get, list, delete: owner only (resource.data.ownerId == request.auth.uid)
+//       create: authenticated owner only, goalId starts with uid + '_', valid schema
+//       update: owner only, ownerId & mantra immutable, valid schema
+//   - mantraLogs/{logId}:
+//       get, list, delete: owner only (resource.data.ownerId == request.auth.uid)
+//       create: authenticated owner only, logId starts with uid + '_' + date + '_', valid schema
+//       update: owner only, ownerId, date & mantra immutable, valid schema
 //   - All other paths: denied
 
 service cloud.firestore {
@@ -51,12 +75,12 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    function hasRequiredFields(fields) {
-      return request.resource.data.keys().hasAll(fields);
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
     }
 
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
     }
 
     function areImmutableFieldsUnchanged(fields) {
@@ -72,7 +96,7 @@ service cloud.firestore {
     function isValidIsoTimestamp(val) {
       return val is string
         && val.size() >= 20
-        && val.size() <= 40
+        && val.size() <= 30
         && val.matches("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d([.]\\d{1,9})?Z$");
     }
 
@@ -110,13 +134,13 @@ service cloud.firestore {
     function isValidCustomMantras(list) {
       return list is list
         && list.size() <= 20
-        && list.size() == list.toSet().size()
         && areMantrasValidPartA(list)
-        && areMantrasValidPartB(list);
+        && areMantrasValidPartB(list)
+        && list.size() == list.toSet().size();
     }
 
     function isValidProfile(data) {
-      return hasRequiredFields([
+      return hasRequiredFields(data, [
           'ownerId',
           'displayName',
           'dailyGoal',
@@ -134,7 +158,7 @@ service cloud.firestore {
           'lastNotifiedDate',
           'updatedAt'
         ])
-        && hasOnlyAllowedFields([
+        && hasOnlyAllowedFields(data, [
           'ownerId',
           'displayName',
           'dailyGoal',
@@ -171,7 +195,7 @@ service cloud.firestore {
     }
 
     function isValidDailyLog(data) {
-      return hasRequiredFields([
+      return hasRequiredFields(data, [
           'ownerId',
           'date',
           'count',
@@ -181,7 +205,7 @@ service cloud.firestore {
           'mantra',
           'updatedAt'
         ])
-        && hasOnlyAllowedFields([
+        && hasOnlyAllowedFields(data, [
           'ownerId',
           'date',
           'count',
@@ -199,6 +223,29 @@ service cloud.firestore {
         && data.goalMet is bool && data.goalMet == (data.count >= data.goal)
         && data.mantra is string && data.mantra.size() >= 1 && data.mantra.size() <= 120
         && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidMantraGoal(data) {
+      return hasRequiredFields(data, [
+          'ownerId',
+          'mantra',
+          'dailyGoal',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId',
+          'mantra',
+          'dailyGoal',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.mantra is string && data.mantra.size() >= 1 && data.mantra.size() <= 120
+        && data.dailyGoal is int && data.dailyGoal >= 1 && data.dailyGoal <= 108000
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidMantraLog(data) {
+      return isValidDailyLog(data);
     }
 
     match /profiles/{userId} {
@@ -223,6 +270,36 @@ service cloud.firestore {
         && resource.data.ownerId == request.auth.uid
         && isValidDailyLog(request.resource.data)
         && areImmutableFieldsUnchanged(['ownerId', 'date']);
+    }
+
+    match /mantraGoals/{goalId} {
+      allow get, list, delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidMantraGoal(request.resource.data)
+        && goalId.size() > request.auth.uid.size() + 1
+        && goalId.size() <= 200
+        && goalId[0:request.auth.uid.size() + 1] == request.auth.uid + '_';
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidMantraGoal(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'mantra']);
+    }
+
+    match /mantraLogs/{logId} {
+      allow get, list, delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidMantraLog(request.resource.data)
+        && logId.size() > request.auth.uid.size() + 12
+        && logId.size() <= 220
+        && logId[0:request.auth.uid.size() + 12] == request.auth.uid + '_' + request.resource.data.date + '_';
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidMantraLog(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'date', 'mantra']);
     }
 
     match /{document=**} {

@@ -34,6 +34,7 @@ import InstallModal from './components/InstallModal.jsx';
 import { playBeadTap, playSingingBowl } from './utils/audio.js';
 import { getCurrentHHMM, getLocalDateKey, formatTime12h } from './utils/date.js';
 import { computeStreakStats, STREAK_MILESTONES } from './utils/streaks.js';
+import { getMantraSlug } from './utils/mantraKey.js';
 
 function createDefaultProfile(user) {
   return {
@@ -63,6 +64,101 @@ const POPUP_ERROR_CODES = new Set([
   'auth/unauthorized-domain',
 ]);
 
+function getMantraGoalFromMaps(mantra, goalsMap, fallbackGoal) {
+  const safeFallback = Math.max(1, Math.min(108000, Math.round(fallbackGoal || 108)));
+  if (!mantra) return safeFallback;
+  const slug = getMantraSlug(mantra);
+  const custom = goalsMap?.[slug]?.dailyGoal;
+  if (typeof custom === 'number' && Number.isFinite(custom) && custom >= 1) {
+    return Math.max(1, Math.min(108000, Math.round(custom)));
+  }
+  return safeFallback;
+}
+
+function hasMantraLogsForDate(dateKey, mLogsMap) {
+  const prefix = `${dateKey}_`;
+  return Object.keys(mLogsMap || {}).some((k) => k.startsWith(prefix));
+}
+
+function getMantraCountFromMaps(mantra, dateKey, mLogsMap, dLogsMap) {
+  if (!mantra || !dateKey) return 0;
+  const slug = getMantraSlug(mantra);
+  const entry = mLogsMap?.[`${dateKey}_${slug}`];
+  if (entry && typeof entry.count === 'number') {
+    return Math.max(0, Math.min(108000, Math.round(entry.count)));
+  }
+  // Backward compatibility: fall back to legacy dailyLogs entry only when no per-mantra logs exist yet for this date.
+  if (!hasMantraLogsForDate(dateKey, mLogsMap)) {
+    const legacy = dLogsMap?.[dateKey];
+    if (legacy && legacy.count > 0 && legacy.mantra === mantra) {
+      return Math.max(0, Math.min(108000, Math.round(legacy.count)));
+    }
+  }
+  return 0;
+}
+
+function collectDateMantraEntries(dateKey, mLogsMap, dLogsMap, goalsMap, fallbackGoal, beadsPerMala) {
+  const prefix = `${dateKey}_`;
+  const bySlug = {};
+  Object.entries(mLogsMap || {}).forEach(([k, v]) => {
+    if (k.startsWith(prefix) && v && v.mantra) {
+      const slug = getMantraSlug(v.mantra);
+      bySlug[slug] = {
+        mantra: v.mantra,
+        count: Math.max(0, Math.min(108000, Math.round(v.count || 0))),
+        malas: Math.max(0, Math.min(1000, Math.round(v.malas ?? Math.floor((v.count || 0) / Math.max(1, beadsPerMala))))),
+        goal: Math.max(1, Math.min(108000, Math.round(v.goal || getMantraGoalFromMaps(v.mantra, goalsMap, fallbackGoal)))),
+        goalMet: Boolean(v.goalMet),
+      };
+    }
+  });
+  if (Object.keys(bySlug).length === 0) {
+    const legacy = dLogsMap?.[dateKey];
+    if (legacy && legacy.count > 0 && legacy.mantra) {
+      const slug = getMantraSlug(legacy.mantra);
+      const count = Math.max(0, Math.min(108000, Math.round(legacy.count)));
+      const goal = getMantraGoalFromMaps(legacy.mantra, goalsMap, legacy.goal || fallbackGoal);
+      bySlug[slug] = {
+        mantra: legacy.mantra,
+        count,
+        malas: Math.min(1000, Math.floor(count / Math.max(1, beadsPerMala))),
+        goal,
+        goalMet: count >= goal,
+      };
+    }
+  }
+  return bySlug;
+}
+
+function buildDailySummaryPayload(uid, dateKey, entries, activeMantra, activeGoal) {
+  const list = Object.values(entries || {});
+  const totalCount = Math.min(108000, list.reduce((sum, e) => sum + (e.count || 0), 0));
+  const totalMalas = Math.min(1000, list.reduce((sum, e) => sum + (e.malas || 0), 0));
+  const anyMantraMet = list.some((e) => e.count > 0 && e.count >= e.goal);
+
+  let summaryGoal;
+  if (anyMantraMet) {
+    summaryGoal = Math.max(1, Math.min(totalCount, activeGoal || 1));
+  } else if (totalCount === 0) {
+    summaryGoal = Math.max(1, Math.min(108000, activeGoal || 108));
+  } else {
+    const sumGoals = list.reduce((sum, e) => sum + (e.goal || 0), 0);
+    summaryGoal = Math.min(108000, Math.max(totalCount + 1, sumGoals || activeGoal || totalCount + 1));
+  }
+  const goalMet = totalCount >= summaryGoal;
+
+  return {
+    ownerId: uid,
+    date: dateKey,
+    count: totalCount,
+    malas: totalMalas,
+    goal: summaryGoal,
+    goalMet,
+    mantra: String(activeMantra || 'Om Namah Shivaya').slice(0, 120),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -80,10 +176,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('chant');
   const [profile, setProfile] = useState(() => createDefaultProfile(null));
   const [logsByDate, setLogsByDate] = useState({});
+  const [mantraGoalsBySlug, setMantraGoalsBySlug] = useState({});
+  const [mantraLogsByKey, setMantraLogsByKey] = useState({});
   const [todayKey, setTodayKey] = useState(() => getLocalDateKey());
   const [todayCount, setTodayCount] = useState(0);
   const [pulseKey, setPulseKey] = useState(0);
-  const [syncState, setSyncState] = useState('idle'); // 'idle' | 'saving' | 'saved'
+  const [syncState, setSyncState] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'offline'
   const [toast, setToast] = useState(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState(() =>
@@ -108,10 +206,14 @@ export default function App() {
   }, []);
 
   const pendingFlushRef = useRef(null);
+  const pendingFlushMetaRef = useRef(null);
   const latestCountRef = useRef(0);
   const profileRef = useRef(profile);
   const userRef = useRef(user);
   const todayKeyRef = useRef(todayKey);
+  const logsByDateRef = useRef(logsByDate);
+  const mantraGoalsRef = useRef(mantraGoalsBySlug);
+  const mantraLogsRef = useRef(mantraLogsByKey);
   const toastTimerRef = useRef(null);
 
   useEffect(() => {
@@ -125,6 +227,18 @@ export default function App() {
   useEffect(() => {
     todayKeyRef.current = todayKey;
   }, [todayKey]);
+
+  useEffect(() => {
+    logsByDateRef.current = logsByDate;
+  }, [logsByDate]);
+
+  useEffect(() => {
+    mantraGoalsRef.current = mantraGoalsBySlug;
+  }, [mantraGoalsBySlug]);
+
+  useEffect(() => {
+    mantraLogsRef.current = mantraLogsByKey;
+  }, [mantraLogsByKey]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -238,40 +352,129 @@ export default function App() {
     [showToast]
   );
 
-  // Flush today's log to Firestore
+  // Helper to get the daily limit for any mantra (custom per-mantra limit or profile default)
+  const getMantraGoal = useCallback(
+    (mantra) => getMantraGoalFromMaps(mantra, mantraGoalsBySlug, profile.dailyGoal),
+    [mantraGoalsBySlug, profile.dailyGoal]
+  );
+
+  // Helper to get today's count for any mantra (with backward compatibility for legacy dailyLogs)
+  const getTodayMantraCount = useCallback(
+    (mantra) => getMantraCountFromMaps(mantra, todayKey, mantraLogsByKey, logsByDate),
+    [todayKey, mantraLogsByKey, logsByDate]
+  );
+
+  // Flush a mantra's log and the combined daily summary to Firestore
   const flushDailyLog = useCallback(
-    async (countOverride = null, goalOverride = null, mantraOverride = null) => {
+    async (countOverride = null, goalOverride = null, mantraOverride = null, dateOverride = null) => {
       const currentUser = userRef.current;
       if (!currentUser) return;
+
+      const meta = pendingFlushMetaRef.current;
       if (pendingFlushRef.current) {
         clearTimeout(pendingFlushRef.current);
         pendingFlushRef.current = null;
       }
+      pendingFlushMetaRef.current = null;
 
       const activeProfile = profileRef.current;
-      const dateKey = todayKeyRef.current;
-      const count = Math.max(0, Math.min(108000, Math.round(countOverride ?? latestCountRef.current)));
-      const goal = Math.max(1, Math.min(108000, Math.round(goalOverride ?? activeProfile.dailyGoal)));
+      const dateKey = dateOverride ?? meta?.dateKey ?? todayKeyRef.current;
+      const mantra = String(mantraOverride ?? meta?.mantra ?? activeProfile.activeMantra ?? 'Om Namah Shivaya').slice(0, 120);
+      const count = Math.max(0, Math.min(108000, Math.round(countOverride ?? meta?.count ?? latestCountRef.current)));
+      const goal = Math.max(
+        1,
+        Math.min(
+          108000,
+          Math.round(
+            goalOverride ??
+              meta?.goal ??
+              getMantraGoalFromMaps(mantra, mantraGoalsRef.current, activeProfile.dailyGoal)
+          )
+        )
+      );
       const beadsPerMala = Math.max(1, activeProfile.beadsPerMala);
       const malas = Math.min(1000, Math.floor(count / beadsPerMala));
       const goalMet = count >= goal;
-      const mantra = (mantraOverride ?? activeProfile.activeMantra).slice(0, 120);
+      const slug = getMantraSlug(mantra);
+      const nowIso = new Date().toISOString();
 
-      const payload = {
+      const mantraPayload = {
         ownerId: currentUser.uid,
         date: dateKey,
+        mantra,
         count,
         malas,
         goal,
         goalMet,
-        mantra,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       };
 
-      const docId = `${currentUser.uid}_${dateKey}`;
-      setLogsByDate((prev) => ({ ...prev, [dateKey]: payload }));
+      // Preserve any legacy single-mantra dailyLog for this date before creating the first mantraLogs entry
+      let legacyMigration = null;
+      const currentMLogs = mantraLogsRef.current;
+      if (!hasMantraLogsForDate(dateKey, currentMLogs)) {
+        const legacy = logsByDateRef.current[dateKey];
+        if (legacy && legacy.count > 0 && legacy.mantra && getMantraSlug(legacy.mantra) !== slug) {
+          const legacySlug = getMantraSlug(legacy.mantra);
+          const legacyCount = Math.max(0, Math.min(108000, Math.round(legacy.count)));
+          const legacyGoal = getMantraGoalFromMaps(legacy.mantra, mantraGoalsRef.current, legacy.goal || activeProfile.dailyGoal);
+          legacyMigration = {
+            key: `${dateKey}_${legacySlug}`,
+            docId: `${currentUser.uid}_${dateKey}_${legacySlug}`,
+            payload: {
+              ownerId: currentUser.uid,
+              date: dateKey,
+              mantra: String(legacy.mantra).slice(0, 120),
+              count: legacyCount,
+              malas: Math.min(1000, Math.floor(legacyCount / beadsPerMala)),
+              goal: legacyGoal,
+              goalMet: legacyCount >= legacyGoal,
+              updatedAt: nowIso,
+            },
+          };
+        }
+      }
 
-      const writePromise = setDoc(doc(db, 'dailyLogs', docId), payload)
+      const nextMLogs = {
+        ...currentMLogs,
+        ...(legacyMigration ? { [legacyMigration.key]: legacyMigration.payload } : {}),
+        [`${dateKey}_${slug}`]: mantraPayload,
+      };
+      mantraLogsRef.current = nextMLogs;
+      setMantraLogsByKey(nextMLogs);
+
+      const dateEntries = collectDateMantraEntries(
+        dateKey,
+        nextMLogs,
+        logsByDateRef.current,
+        mantraGoalsRef.current,
+        activeProfile.dailyGoal,
+        beadsPerMala
+      );
+      const summaryPayload = buildDailySummaryPayload(
+        currentUser.uid,
+        dateKey,
+        dateEntries,
+        activeProfile.activeMantra,
+        getMantraGoalFromMaps(activeProfile.activeMantra, mantraGoalsRef.current, activeProfile.dailyGoal)
+      );
+
+      const nextDLogs = { ...logsByDateRef.current, [dateKey]: summaryPayload };
+      logsByDateRef.current = nextDLogs;
+      setLogsByDate(nextDLogs);
+
+      const mantraDocId = `${currentUser.uid}_${dateKey}_${slug}`;
+      const dailyDocId = `${currentUser.uid}_${dateKey}`;
+
+      const writes = [
+        setDoc(doc(db, 'mantraLogs', mantraDocId), mantraPayload),
+        setDoc(doc(db, 'dailyLogs', dailyDocId), summaryPayload),
+      ];
+      if (legacyMigration) {
+        writes.unshift(setDoc(doc(db, 'mantraLogs', legacyMigration.docId), legacyMigration.payload));
+      }
+
+      const writePromise = Promise.all(writes)
         .then(() => {
           setSyncState('saved');
         })
@@ -281,7 +484,7 @@ export default function App() {
             return;
           }
           setSyncState('idle');
-          handleFirestoreError(err, OperationType.WRITE, `dailyLogs/${docId}`);
+          handleFirestoreError(err, OperationType.WRITE, `mantraLogs/${mantraDocId}`);
         });
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -296,11 +499,23 @@ export default function App() {
   );
 
   const scheduleFlush = useCallback(
-    (immediate = false) => {
+    (immediate = false, meta = null) => {
       if (pendingFlushRef.current) {
         clearTimeout(pendingFlushRef.current);
         pendingFlushRef.current = null;
       }
+      if (meta) {
+        pendingFlushMetaRef.current = meta;
+      } else {
+        const activeMantra = profileRef.current.activeMantra;
+        pendingFlushMetaRef.current = {
+          mantra: activeMantra,
+          dateKey: todayKeyRef.current,
+          count: latestCountRef.current,
+          goal: getMantraGoalFromMaps(activeMantra, mantraGoalsRef.current, profileRef.current.dailyGoal),
+        };
+      }
+
       if (immediate) {
         flushDailyLog().catch(() => {});
       } else {
@@ -329,14 +544,23 @@ export default function App() {
     const timer = setInterval(() => {
       const nowKey = getLocalDateKey();
       if (nowKey !== todayKeyRef.current) {
+        if (pendingFlushRef.current) {
+          flushDailyLog().catch(() => {});
+        }
+        todayKeyRef.current = nowKey;
         setTodayKey(nowKey);
-        const existing = logsByDate[nowKey]?.count || 0;
+        const existing = getMantraCountFromMaps(
+          profileRef.current.activeMantra,
+          nowKey,
+          mantraLogsRef.current,
+          logsByDateRef.current
+        );
         latestCountRef.current = existing;
         setTodayCount(existing);
       }
     }, 30000);
     return () => clearInterval(timer);
-  }, [logsByDate]);
+  }, [flushDailyLog]);
 
   // Persist profile updates to Firestore
   const saveProfile = useCallback(async (patch) => {
@@ -380,6 +604,8 @@ export default function App() {
   useEffect(() => {
     let unsubProfile = null;
     let unsubLogs = null;
+    let unsubMantraGoals = null;
+    let unsubMantraLogs = null;
 
     const cleanupListeners = () => {
       if (unsubProfile) {
@@ -390,6 +616,26 @@ export default function App() {
         unsubLogs();
         unsubLogs = null;
       }
+      if (unsubMantraGoals) {
+        unsubMantraGoals();
+        unsubMantraGoals = null;
+      }
+      if (unsubMantraLogs) {
+        unsubMantraLogs();
+        unsubMantraLogs = null;
+      }
+    };
+
+    const syncActiveCountFromRefs = () => {
+      if (pendingFlushRef.current) return;
+      const c = getMantraCountFromMaps(
+        profileRef.current.activeMantra,
+        todayKeyRef.current,
+        mantraLogsRef.current,
+        logsByDateRef.current
+      );
+      latestCountRef.current = c;
+      setTodayCount(c);
     };
 
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
@@ -399,8 +645,14 @@ export default function App() {
 
       if (!currentUser) {
         const def = createDefaultProfile(null);
+        profileRef.current = def;
+        logsByDateRef.current = {};
+        mantraGoalsRef.current = {};
+        mantraLogsRef.current = {};
         setProfile(def);
         setLogsByDate({});
+        setMantraGoalsBySlug({});
+        setMantraLogsByKey({});
         setTodayCount(0);
         latestCountRef.current = 0;
         setSyncState('idle');
@@ -415,6 +667,7 @@ export default function App() {
             const merged = { ...createDefaultProfile(currentUser), ...snap.data() };
             profileRef.current = merged;
             setProfile(merged);
+            syncActiveCountFromRefs();
           } else {
             const initial = createDefaultProfile(currentUser);
             profileRef.current = initial;
@@ -441,15 +694,52 @@ export default function App() {
               map[data.date] = data;
             }
           });
+          logsByDateRef.current = map;
           setLogsByDate(map);
-          // Only overwrite local todayCount if no pending debounced write is in flight
-          if (!pendingFlushRef.current) {
-            const c = map[todayKeyRef.current]?.count || 0;
-            latestCountRef.current = c;
-            setTodayCount(c);
-          }
+          syncActiveCountFromRefs();
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'dailyLogs')
+      );
+
+      const goalsQuery = query(
+        collection(db, 'mantraGoals'),
+        where('ownerId', '==', currentUser.uid)
+      );
+      unsubMantraGoals = onSnapshot(
+        goalsQuery,
+        (snap) => {
+          const map = {};
+          snap.forEach((docSnap) => {
+            const data = docSnap.data();
+            if (data?.mantra) {
+              map[getMantraSlug(data.mantra)] = data;
+            }
+          });
+          mantraGoalsRef.current = map;
+          setMantraGoalsBySlug(map);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'mantraGoals')
+      );
+
+      const mantraLogsQuery = query(
+        collection(db, 'mantraLogs'),
+        where('ownerId', '==', currentUser.uid)
+      );
+      unsubMantraLogs = onSnapshot(
+        mantraLogsQuery,
+        (snap) => {
+          const map = {};
+          snap.forEach((docSnap) => {
+            const data = docSnap.data();
+            if (data?.date && data?.mantra) {
+              map[`${data.date}_${getMantraSlug(data.mantra)}`] = data;
+            }
+          });
+          mantraLogsRef.current = map;
+          setMantraLogsByKey(map);
+          syncActiveCountFromRefs();
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'mantraLogs')
       );
     });
 
@@ -465,10 +755,15 @@ export default function App() {
     const checkReminder = () => {
       const nowKey = getLocalDateKey();
       const nowHHMM = getCurrentHHMM();
+      const activeGoal = getMantraGoalFromMaps(
+        profileRef.current.activeMantra,
+        mantraGoalsRef.current,
+        profileRef.current.dailyGoal
+      );
       if (
         nowHHMM >= profile.reminderTime &&
         profile.lastNotifiedDate !== nowKey &&
-        latestCountRef.current < profile.dailyGoal
+        latestCountRef.current < activeGoal
       ) {
         saveProfile({ lastNotifiedDate: nowKey }).catch(() => {});
         fireBrowserNotification('Nitya Japa Reminder', profile.reminderMessage || 'Time for your daily japa.');
@@ -541,20 +836,85 @@ export default function App() {
     await signOut(auth);
   };
 
+  const activeMantraGoal = useMemo(
+    () => getMantraGoalFromMaps(profile.activeMantra, mantraGoalsBySlug, profile.dailyGoal),
+    [profile.activeMantra, mantraGoalsBySlug, profile.dailyGoal]
+  );
+
+  const todayDateEntries = useMemo(
+    () =>
+      collectDateMantraEntries(
+        todayKey,
+        mantraLogsByKey,
+        logsByDate,
+        mantraGoalsBySlug,
+        profile.dailyGoal,
+        profile.beadsPerMala
+      ),
+    [todayKey, mantraLogsByKey, logsByDate, mantraGoalsBySlug, profile.dailyGoal, profile.beadsPerMala]
+  );
+
+  const todayMantraEntries = useMemo(() => {
+    const bySlug = { ...todayDateEntries };
+    const activeSlug = getMantraSlug(profile.activeMantra);
+    if (!bySlug[activeSlug]) {
+      bySlug[activeSlug] = {
+        mantra: profile.activeMantra,
+        count: todayCount,
+        malas: Math.floor(todayCount / Math.max(1, profile.beadsPerMala)),
+        goal: activeMantraGoal,
+        goalMet: todayCount >= activeMantraGoal && todayCount > 0,
+      };
+    } else {
+      bySlug[activeSlug] = {
+        ...bySlug[activeSlug],
+        count: todayCount,
+        malas: Math.floor(todayCount / Math.max(1, profile.beadsPerMala)),
+        goal: activeMantraGoal,
+        goalMet: todayCount >= activeMantraGoal && todayCount > 0,
+      };
+    }
+    // Include any other mantra that has a custom daily limit set
+    Object.entries(mantraGoalsBySlug).forEach(([slug, g]) => {
+      if (g?.mantra && !bySlug[slug]) {
+        const goal = getMantraGoalFromMaps(g.mantra, mantraGoalsBySlug, profile.dailyGoal);
+        bySlug[slug] = {
+          mantra: g.mantra,
+          count: 0,
+          malas: 0,
+          goal,
+          goalMet: false,
+        };
+      }
+    });
+    return Object.values(bySlug).sort((a, b) => {
+      if (a.mantra === profile.activeMantra) return -1;
+      if (b.mantra === profile.activeMantra) return 1;
+      return b.count - a.count;
+    });
+  }, [todayDateEntries, profile.activeMantra, todayCount, profile.beadsPerMala, activeMantraGoal, mantraGoalsBySlug, profile.dailyGoal]);
+
+  const combinedTodayCount = useMemo(
+    () => todayMantraEntries.reduce((sum, e) => sum + (e.count || 0), 0),
+    [todayMantraEntries]
+  );
+
   const stats = useMemo(() => {
     const merged = { ...logsByDate };
-    if (todayCount > 0) {
+    if (combinedTodayCount > 0) {
+      const anyMet = todayMantraEntries.some((e) => e.count > 0 && e.count >= e.goal);
+      const totalMalasToday = todayMantraEntries.reduce((sum, e) => sum + (e.malas || 0), 0);
       merged[todayKey] = {
         ...(merged[todayKey] || {}),
         date: todayKey,
-        count: todayCount,
-        malas: Math.floor(todayCount / Math.max(1, profile.beadsPerMala)),
-        goal: profile.dailyGoal,
-        goalMet: todayCount >= profile.dailyGoal,
+        count: combinedTodayCount,
+        malas: totalMalasToday,
+        goal: anyMet ? Math.max(1, Math.min(combinedTodayCount, activeMantraGoal)) : Math.max(combinedTodayCount + 1, activeMantraGoal),
+        goalMet: anyMet,
       };
     }
     return computeStreakStats(merged, todayKey);
-  }, [logsByDate, todayCount, todayKey, profile.beadsPerMala, profile.dailyGoal]);
+  }, [logsByDate, combinedTodayCount, todayMantraEntries, todayKey, activeMantraGoal]);
 
   const requestNotificationPermission = useCallback(async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
@@ -574,6 +934,8 @@ export default function App() {
     }
 
     const activeProfile = profileRef.current;
+    const activeMantra = activeProfile.activeMantra;
+    const mantraGoal = getMantraGoalFromMaps(activeMantra, mantraGoalsRef.current, activeProfile.dailyGoal);
     const prev = latestCountRef.current;
     if (prev >= 108000) return;
     const next = prev + 1;
@@ -583,7 +945,7 @@ export default function App() {
 
     const malaSize = Math.max(1, activeProfile.beadsPerMala);
     const completedMala = next > 0 && next % malaSize === 0;
-    const justMetGoal = prev < activeProfile.dailyGoal && next >= activeProfile.dailyGoal;
+    const justMetGoal = prev < mantraGoal && next >= mantraGoal;
 
     if (activeProfile.soundEnabled) {
       if (justMetGoal || completedMala) {
@@ -598,9 +960,8 @@ export default function App() {
     }
 
     if (justMetGoal) {
-      // Check streak milestone when today's goal is newly completed
       const projectedLogs = {
-        ...logsByDate,
+        ...logsByDateRef.current,
         [todayKeyRef.current]: { date: todayKeyRef.current, count: next, goalMet: true },
       };
       const projectedStreak = computeStreakStats(projectedLogs, todayKeyRef.current).currentStreak;
@@ -609,7 +970,7 @@ export default function App() {
       if (activeProfile.notifyGoalComplete) {
         fireBrowserNotification(
           'Daily Limit Complete!',
-          `You completed ${next.toLocaleString()} beads today. Current streak: ${projectedStreak} ${projectedStreak === 1 ? 'day' : 'days'}.`
+          `"${activeMantra}" reached ${next.toLocaleString()} beads today. Streak: ${projectedStreak} ${projectedStreak === 1 ? 'day' : 'days'}.`
         );
       }
       if (hitMilestone && activeProfile.notifyStreakMilestone) {
@@ -625,8 +986,13 @@ export default function App() {
       showToast(`Mala ${malaNum} complete (${next} beads today)`, 'success');
     }
 
-    scheduleFlush(completedMala || justMetGoal);
-  }, [handleSignIn, logsByDate, fireBrowserNotification, showToast, scheduleFlush]);
+    scheduleFlush(completedMala || justMetGoal, {
+      mantra: activeMantra,
+      dateKey: todayKeyRef.current,
+      count: next,
+      goal: mantraGoal,
+    });
+  }, [handleSignIn, fireBrowserNotification, showToast, scheduleFlush]);
 
   const handleUndo = useCallback(async () => {
     if (!userRef.current) {
@@ -634,22 +1000,32 @@ export default function App() {
       return;
     }
     if (latestCountRef.current <= 0) return;
+    const activeProfile = profileRef.current;
+    const activeMantra = activeProfile.activeMantra;
+    const mantraGoal = getMantraGoalFromMaps(activeMantra, mantraGoalsRef.current, activeProfile.dailyGoal);
     const next = latestCountRef.current - 1;
     latestCountRef.current = next;
     setTodayCount(next);
-    scheduleFlush(true);
+    scheduleFlush(true, {
+      mantra: activeMantra,
+      dateKey: todayKeyRef.current,
+      count: next,
+      goal: mantraGoal,
+    });
   }, [handleSignIn, scheduleFlush]);
 
   const handleResetToday = useCallback(async () => {
     if (!userRef.current) return;
+    const activeMantra = profileRef.current.activeMantra;
+    const mantraGoal = getMantraGoalFromMaps(activeMantra, mantraGoalsRef.current, profileRef.current.dailyGoal);
     latestCountRef.current = 0;
     setTodayCount(0);
     setConfirmReset(false);
-    await flushDailyLog(0);
-    showToast("Today's count reset");
+    await flushDailyLog(0, mantraGoal, activeMantra, todayKeyRef.current);
+    showToast(`Reset today's count for "${activeMantra}"`);
   }, [flushDailyLog, showToast]);
 
-  // Keyboard shortcut: Space / Enter to chant on Chant tab
+  // Keyboard shortcut: Space to chant on Chant tab
   useEffect(() => {
     const onKeyDown = (e) => {
       if (activeTab !== 'chant') return;
@@ -664,35 +1040,134 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTab, handleCount]);
 
+  const handleUpdateMantraGoal = useCallback(
+    async (mantra, newGoalBeads) => {
+      const currentUser = userRef.current;
+      if (!currentUser) return;
+      const cleanMantra = String(mantra || profileRef.current.activeMantra).slice(0, 120);
+      const goal = Math.max(1, Math.min(108000, Math.round(newGoalBeads)));
+      const slug = getMantraSlug(cleanMantra);
+      const goalDocId = `${currentUser.uid}_${slug}`;
+      const goalPayload = {
+        ownerId: currentUser.uid,
+        mantra: cleanMantra,
+        dailyGoal: goal,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const nextGoals = { ...mantraGoalsRef.current, [slug]: goalPayload };
+      mantraGoalsRef.current = nextGoals;
+      setMantraGoalsBySlug(nextGoals);
+
+      const writeGoalPromise = setDoc(doc(db, 'mantraGoals', goalDocId), goalPayload)
+        .then(() => {
+          setSyncState('saved');
+        })
+        .catch((err) => {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            setSyncState('offline');
+            return;
+          }
+          setSyncState('idle');
+          handleFirestoreError(err, OperationType.WRITE, `mantraGoals/${goalDocId}`);
+        });
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSyncState('offline');
+      } else {
+        setSyncState('saving');
+        await writeGoalPromise;
+      }
+
+      // If this mantra already has a count today (or is the active mantra), keep its today log & summary aligned
+      const countForMantra =
+        cleanMantra === profileRef.current.activeMantra
+          ? latestCountRef.current
+          : getMantraCountFromMaps(cleanMantra, todayKeyRef.current, mantraLogsRef.current, logsByDateRef.current);
+      if (countForMantra > 0 || mantraLogsRef.current[`${todayKeyRef.current}_${slug}`]) {
+        await flushDailyLog(countForMantra, goal, cleanMantra, todayKeyRef.current);
+      }
+
+      showToast(`Daily limit for "${cleanMantra}" set to ${goal.toLocaleString()} beads`, 'success');
+    },
+    [flushDailyLog, showToast]
+  );
+
   const handleUpdateGoal = async (newGoalBeads) => {
-    await saveProfile({ dailyGoal: newGoalBeads });
-    await flushDailyLog(latestCountRef.current, newGoalBeads);
-    showToast(`Daily limit set to ${newGoalBeads.toLocaleString()} beads`, 'success');
+    await handleUpdateMantraGoal(profileRef.current.activeMantra, newGoalBeads);
   };
 
   const handleUpdateBeadsPerMala = async (newBeadsPerMala) => {
     await saveProfile({ beadsPerMala: newBeadsPerMala });
-    await flushDailyLog();
+    const activeMantra = profileRef.current.activeMantra;
+    const goal = getMantraGoalFromMaps(activeMantra, mantraGoalsRef.current, profileRef.current.dailyGoal);
+    await flushDailyLog(latestCountRef.current, goal, activeMantra, todayKeyRef.current);
     showToast(`Mala cycle set to ${newBeadsPerMala} beads`);
   };
 
   const handleSelectMantra = async (mantra) => {
+    if (mantra === profileRef.current.activeMantra) {
+      showToast(`Already chanting "${mantra}"`);
+      return;
+    }
+    if (pendingFlushRef.current) {
+      await flushDailyLog().catch(() => {});
+    }
+    setConfirmReset(false);
+    const nextCount = getMantraCountFromMaps(
+      mantra,
+      todayKeyRef.current,
+      mantraLogsRef.current,
+      logsByDateRef.current
+    );
+    latestCountRef.current = nextCount;
+    setTodayCount(nextCount);
     await saveProfile({ activeMantra: mantra });
-    showToast(`Selected "${mantra}"`);
+    showToast(`Switched to "${mantra}"`);
   };
 
-  const handleAddCustomMantra = async (mantra) => {
-    const existing = profile.customMantras.includes(mantra)
-      ? profile.customMantras
-      : [...profile.customMantras, mantra];
+  const handleAddCustomMantra = async (mantra, initialGoal = null) => {
+    if (pendingFlushRef.current) {
+      await flushDailyLog().catch(() => {});
+    }
+    setConfirmReset(false);
+    const existing = profileRef.current.customMantras.includes(mantra)
+      ? profileRef.current.customMantras
+      : [...profileRef.current.customMantras, mantra];
+    const nextCount = getMantraCountFromMaps(
+      mantra,
+      todayKeyRef.current,
+      mantraLogsRef.current,
+      logsByDateRef.current
+    );
+    latestCountRef.current = nextCount;
+    setTodayCount(nextCount);
     await saveProfile({ customMantras: existing, activeMantra: mantra });
-    showToast(`Added "${mantra}"`, 'success');
+    if (initialGoal && Number.isInteger(initialGoal) && initialGoal >= 1) {
+      await handleUpdateMantraGoal(mantra, initialGoal);
+    } else {
+      showToast(`Added "${mantra}"`, 'success');
+    }
   };
 
   const handleRemoveCustomMantra = async (mantra) => {
-    const nextList = profile.customMantras.filter((m) => m !== mantra);
+    const nextList = profileRef.current.customMantras.filter((m) => m !== mantra);
     const patch = { customMantras: nextList };
-    if (profile.activeMantra === mantra) patch.activeMantra = 'Om Namah Shivaya';
+    if (profileRef.current.activeMantra === mantra) {
+      if (pendingFlushRef.current) {
+        await flushDailyLog().catch(() => {});
+      }
+      const fallback = 'Om Namah Shivaya';
+      patch.activeMantra = fallback;
+      const fallbackCount = getMantraCountFromMaps(
+        fallback,
+        todayKeyRef.current,
+        mantraLogsRef.current,
+        logsByDateRef.current
+      );
+      latestCountRef.current = fallbackCount;
+      setTodayCount(fallbackCount);
+    }
     await saveProfile(patch);
   };
 
@@ -706,9 +1181,9 @@ export default function App() {
   const beadsPerMala = Math.max(1, profile.beadsPerMala);
   const completedMalasToday = Math.floor(todayCount / beadsPerMala);
   const beadsInMala = todayCount === 0 ? 0 : todayCount % beadsPerMala === 0 ? beadsPerMala : todayCount % beadsPerMala;
-  const goalPct = profile.dailyGoal > 0 ? Math.min(100, Math.round((todayCount / profile.dailyGoal) * 100)) : 0;
-  const goalMet = todayCount >= profile.dailyGoal && todayCount > 0;
-  const remaining = Math.max(0, profile.dailyGoal - todayCount);
+  const goalPct = activeMantraGoal > 0 ? Math.min(100, Math.round((todayCount / activeMantraGoal) * 100)) : 0;
+  const goalMet = todayCount >= activeMantraGoal && todayCount > 0;
+  const remaining = Math.max(0, activeMantraGoal - todayCount);
 
   return (
     <div>
@@ -898,7 +1373,7 @@ export default function App() {
                 beadsInMala={beadsInMala}
                 beadsPerMala={beadsPerMala}
                 todayCount={todayCount}
-                dailyGoal={profile.dailyGoal}
+                dailyGoal={activeMantraGoal}
                 onTap={handleCount}
                 pulseKey={pulseKey}
                 goalMet={goalMet}
@@ -968,7 +1443,7 @@ export default function App() {
                       <Flame className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
                     )}
                     <span className="tabular-nums">
-                      {todayCount.toLocaleString()} / {profile.dailyGoal.toLocaleString()} today
+                      {todayCount.toLocaleString()} / {activeMantraGoal.toLocaleString()} today
                     </span>
                   </div>
                   <button
@@ -1000,6 +1475,12 @@ export default function App() {
                     {stats.currentStreak > 0 && !stats.todayCompleted ? ' (finish today to keep)' : ''}
                   </span>
                 </div>
+
+                {combinedTodayCount > todayCount && (
+                  <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    All mantras today: <strong style={{ color: 'var(--text)' }}>{combinedTodayCount.toLocaleString()} beads</strong>
+                  </div>
+                )}
               </div>
 
               {/* Desktop Quick Controls */}
@@ -1080,7 +1561,7 @@ export default function App() {
                       <Flame className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
                     )}
                     <span className="tabular-nums">
-                      {todayCount.toLocaleString()} / {profile.dailyGoal.toLocaleString()} today
+                      {todayCount.toLocaleString()} / {activeMantraGoal.toLocaleString()} today
                     </span>
                   </div>
                   <button
@@ -1112,6 +1593,12 @@ export default function App() {
                     {stats.currentStreak > 0 && !stats.todayCompleted ? ' (finish today to keep)' : ''}
                   </span>
                 </div>
+
+                {combinedTodayCount > todayCount && (
+                  <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    All mantras today: <strong style={{ color: 'var(--text)' }}>{combinedTodayCount.toLocaleString()} beads</strong>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -1182,6 +1669,9 @@ export default function App() {
         {activeTab === 'progress' && (
           <ProgressView
             profile={profile}
+            activeGoal={activeMantraGoal}
+            todayMantraEntries={todayMantraEntries}
+            onSelectMantra={handleSelectMantra}
             logsByDate={logsByDate}
             stats={stats}
             todayCount={todayCount}
@@ -1206,9 +1696,12 @@ export default function App() {
         {activeTab === 'mantras' && (
           <MantrasView
             profile={profile}
+            getMantraGoal={getMantraGoal}
+            getTodayMantraCount={getTodayMantraCount}
             onSelectMantra={handleSelectMantra}
             onAddCustomMantra={handleAddCustomMantra}
             onRemoveCustomMantra={handleRemoveCustomMantra}
+            onUpdateMantraGoal={handleUpdateMantraGoal}
             onUpdateBeadsPerMala={handleUpdateBeadsPerMala}
             onRequireSignIn={handleSignIn}
             user={user}
