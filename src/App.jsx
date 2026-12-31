@@ -19,6 +19,7 @@ import {
   Lock,
   LogOut,
   Maximize2,
+  Minimize2,
   Moon,
   Pause,
   Play,
@@ -236,6 +237,8 @@ export default function App() {
   const [focusOpen, setFocusOpen] = useState(false);
   const [bulkAddOpen, setBulkAddOpen] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const focusEnteredFsRef = useRef(false);
 
   // Sitting session timer & pace
   const [sessionRunning, setSessionRunning] = useState(false);
@@ -495,6 +498,81 @@ export default function App() {
     setSessionBeads(0);
     lastRestNotifiedRef.current = 0;
   }, []);
+
+  // Track Fullscreen API state (hides Android top status/notification panel on tap)
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const syncFs = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement || document.webkitFullscreenElement));
+    };
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
+  const enterFullscreen = useCallback(async ({ silent = false } = {}) => {
+    if (typeof document === 'undefined') return false;
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req) {
+      if (!silent) showToast('Full screen is not supported in this browser.');
+      return false;
+    }
+    try {
+      await req.call(el, { navigationUI: 'hide' });
+      return true;
+    } catch {
+      try {
+        await req.call(el);
+        return true;
+      } catch {
+        if (!silent) showToast('Could not enter full screen here. Try opening in Chrome.');
+        return false;
+      }
+    }
+  }, [showToast]);
+
+  const exitFullscreen = useCallback(async () => {
+    if (typeof document === 'undefined') return;
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) return;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (!exit) return;
+    try {
+      await exit.call(document);
+    } catch {
+      // Ignore exit errors
+    }
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      focusEnteredFsRef.current = false;
+      await exitFullscreen();
+    } else {
+      await enterFullscreen({ silent: false });
+    }
+  }, [enterFullscreen, exitFullscreen]);
+
+  const handleOpenFocusMode = useCallback(() => {
+    setFocusOpen(true);
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      enterFullscreen({ silent: true }).then((ok) => {
+        if (ok) focusEnteredFsRef.current = true;
+      });
+    }
+  }, [enterFullscreen]);
+
+  const handleCloseFocusMode = useCallback(() => {
+    setFocusOpen(false);
+    if (focusEnteredFsRef.current) {
+      focusEnteredFsRef.current = false;
+      exitFullscreen();
+    }
+  }, [exitFullscreen]);
 
   const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
   const standaloneHref = useMemo(() => {
@@ -1327,12 +1405,12 @@ export default function App() {
         e.preventDefault();
         handleCount();
       } else if (e.code === 'Escape' && focusOpen) {
-        setFocusOpen(false);
+        handleCloseFocusMode();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, focusOpen, handleCount]);
+  }, [activeTab, focusOpen, handleCount, handleCloseFocusMode]);
 
   const handleUpdateMantraGoal = useCallback(
     async (mantra, newGoalBeads) => {
@@ -1867,12 +1945,25 @@ export default function App() {
               <div className="hidden lg:flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setFocusOpen(true)}
+                  onClick={handleOpenFocusMode}
                   className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer text-white"
                   style={{ background: 'var(--accent)' }}
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                   Focus Mode
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  style={{
+                    background: isFullscreen ? 'var(--sage-soft)' : 'var(--bg-elevated)',
+                    border: isFullscreen ? '1px solid var(--sage)' : '1px solid var(--border)',
+                    color: isFullscreen ? 'var(--sage)' : 'var(--text)',
+                  }}
+                >
+                  {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                  {isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
                 </button>
                 <button
                   type="button"
@@ -2000,12 +2091,25 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setFocusOpen(true)}
+                  onClick={handleOpenFocusMode}
                   className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer text-white"
                   style={{ background: 'var(--accent)' }}
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                   Focus
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className="px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  style={{
+                    background: isFullscreen ? 'var(--sage-soft)' : 'var(--bg-elevated)',
+                    border: isFullscreen ? '1px solid var(--sage)' : '1px solid var(--border)',
+                    color: isFullscreen ? 'var(--sage)' : 'var(--text)',
+                  }}
+                >
+                  {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                  {isFullscreen ? 'Exit FS' : 'Full Screen'}
                 </button>
                 <button
                   type="button"
@@ -2198,7 +2302,7 @@ export default function App() {
       {/* Full-Screen Eyes-Closed Focus Overlay */}
       <FocusOverlay
         open={focusOpen}
-        onClose={() => setFocusOpen(false)}
+        onClose={handleCloseFocusMode}
         onTap={handleCount}
         onUndo={handleUndo}
         onQuickAddMala={() => handleBulkAdd(beadsPerMala)}
@@ -2235,12 +2339,14 @@ export default function App() {
         isIos={isIos}
       />
 
-      {/* Separate Settings Modal (with Refresh app) */}
+      {/* Separate Settings Modal (with Full Screen & Refresh app) */}
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         theme={theme}
         onCycleTheme={cycleTheme}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={toggleFullscreen}
       />
 
       {/* One-Time First-Launch Loading Screen (after downloading/installing) */}

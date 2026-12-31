@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RefreshCw, Settings, X } from 'lucide-react';
+import { Maximize2, Minimize2, RefreshCw, Settings, X } from 'lucide-react';
 
 export async function performHardAppRefresh() {
   try {
@@ -20,7 +20,14 @@ export async function performHardAppRefresh() {
   }
 }
 
-export default function SettingsModal({ open, onClose, theme, onCycleTheme }) {
+export default function SettingsModal({
+  open,
+  onClose,
+  theme,
+  onCycleTheme,
+  isFullscreen = false,
+  onToggleFullscreen,
+}) {
   const [refreshing, setRefreshing] = useState(false);
 
   if (!open) return null;
@@ -61,6 +68,31 @@ export default function SettingsModal({ open, onClose, theme, onCycleTheme }) {
             style={{ background: 'var(--bg-soft)', color: 'var(--text-muted)' }}
           >
             <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Full Screen toggle to hide Android status/notification panel */}
+        <div
+          className="rounded-2xl p-3.5 flex items-center justify-between gap-3"
+          style={{ background: 'var(--bg-soft)' }}
+        >
+          <div>
+            <div className="text-sm font-medium">Full Screen</div>
+            <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              {isFullscreen ? 'Status & nav bars hidden' : 'Hide top status & bottom bars'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            className="px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+            style={{
+              background: isFullscreen ? 'var(--sage)' : 'var(--accent)',
+              color: '#fff',
+            }}
+          >
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {isFullscreen ? 'Exit' : 'Hide'}
           </button>
         </div>
 
@@ -122,7 +154,7 @@ export default function SettingsModal({ open, onClose, theme, onCycleTheme }) {
         </div>
 
         <div className="flex items-center justify-between text-[11px] pt-1" style={{ color: 'var(--text-muted)' }}>
-          <span>Nitya Japa · v1.5.0</span>
+          <span>Nitya Japa · v1.5.1</span>
           <span>Offline ready</span>
         </div>
       </div>
