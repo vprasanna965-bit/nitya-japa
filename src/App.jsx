@@ -53,6 +53,12 @@ import {
 import { getMantraSlug } from './utils/mantraKey.js';
 import { getMantraDisplay, PRESET_MANTRAS } from './utils/mantras.js';
 import { exportHistoryAsCsv, exportHistoryAsJson } from './utils/export.js';
+import {
+  buildNativeAlarmList,
+  isAndroidDevice,
+  syncAlarmsToAndroid,
+  testAndroidNotification,
+} from './utils/nativeAlarms.js';
 
 function readPref(key, fallback) {
   if (typeof window === 'undefined') return fallback;
@@ -274,6 +280,13 @@ export default function App() {
   const handleMarkFirstLaunchSeen = useCallback(() => {
     writePref('installed_refresh_splash_seen', true);
   }, []);
+
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.photoURL]);
+
+  const isAndroid = useMemo(() => isAndroidDevice(), []);
 
   const isIos = useMemo(() => {
     if (typeof navigator === 'undefined') return false;
@@ -1436,6 +1449,32 @@ export default function App() {
     fireBrowserNotification('Nitya Japa', profile.reminderMessage || 'Time for your daily japa.');
   };
 
+  const nativeAlarmList = useMemo(
+    () => buildNativeAlarmList(profile, mantraGoalsBySlug, allMantras),
+    [profile, mantraGoalsBySlug, allMantras]
+  );
+
+  const handleSyncPhoneAlarms = useCallback(() => {
+    if (!userRef.current) {
+      handleSignIn();
+      return;
+    }
+    syncAlarmsToAndroid(nativeAlarmList);
+    showToast(
+      nativeAlarmList.length > 0
+        ? `Syncing ${nativeAlarmList.length} ${nativeAlarmList.length === 1 ? 'alarm' : 'alarms'} to phone…`
+        : 'Clearing scheduled phone alarms…',
+      'success'
+    );
+  }, [nativeAlarmList, handleSignIn, showToast]);
+
+  const handleTestPhoneNotification = useCallback(() => {
+    testAndroidNotification(
+      'Nitya Japa',
+      profile.reminderMessage || 'Scheduled phone notifications are active!'
+    );
+  }, [profile.reminderMessage]);
+
   const handleExportCsv = useCallback(() => {
     const count = exportHistoryAsCsv({ mantraLogsByKey, logsByDate });
     showToast(`Exported ${count} rows to CSV`, 'success');
@@ -1536,16 +1575,17 @@ export default function App() {
 
             {user ? (
               <div className="flex items-center gap-1.5 sm:gap-2 pl-1 pr-1.5 sm:pr-2 py-1 rounded-full" style={{ background: 'var(--bg-soft)' }}>
-                {user.photoURL ? (
+                {user.photoURL && !avatarFailed ? (
                   <img
                     src={user.photoURL}
                     alt={user.displayName || 'User'}
-                    className="w-7 h-7 rounded-full object-cover"
+                    onError={() => setAvatarFailed(true)}
+                    className="w-7 h-7 rounded-full object-cover shrink-0"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
                   <div
-                    className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white"
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
                     style={{ background: 'var(--accent)' }}
                   >
                     {(user.displayName || user.email || 'U')[0].toUpperCase()}
@@ -2071,6 +2111,10 @@ export default function App() {
             onUpdateMantraMeta={handleUpdateMantraMeta}
             onSavePreferences={saveProfile}
             onTestNotification={handleTestNotification}
+            onSyncPhoneAlarms={handleSyncPhoneAlarms}
+            onTestPhoneNotification={handleTestPhoneNotification}
+            scheduledAlarmCount={nativeAlarmList.length}
+            isAndroid={isAndroid}
             onRequireSignIn={handleSignIn}
             user={user}
             notificationPermission={notificationPermission}

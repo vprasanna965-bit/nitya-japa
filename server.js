@@ -23,6 +23,13 @@ app.get('/.well-known/assetlinks.json', (_req, res) => {
   res.sendFile(path.join(distDir, '.well-known', 'assetlinks.json'));
 });
 
+app.get('/download/nitya-japa-v1.5.0.apk', (_req, res) => {
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', 'attachment; filename="nitya-japa-v1.5.0.apk"');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(distDir, 'downloads', 'nitya-japa-v1.5.0.apk'));
+});
+
 app.get('/download/nitya-japa-v1.2.0.apk', (_req, res) => {
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
   res.setHeader('Content-Disposition', 'attachment; filename="nitya-japa-v1.2.0.apk"');

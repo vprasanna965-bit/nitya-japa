@@ -122,7 +122,7 @@ export default function SettingsModal({ open, onClose, theme, onCycleTheme }) {
         </div>
 
         <div className="flex items-center justify-between text-[11px] pt-1" style={{ color: 'var(--text-muted)' }}>
-          <span>Nitya Japa · v1.4.2</span>
+          <span>Nitya Japa · v1.5.0</span>
           <span>Offline ready</span>
         </div>
       </div>

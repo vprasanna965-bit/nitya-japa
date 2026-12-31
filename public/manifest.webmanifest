@@ -4,10 +4,10 @@
   "description": "A calm japa counter with daily limits, streak tracking, progress history, and gentle reminders — works online and offline.",
   "start_url": "/",
   "scope": "/",
-  "display": "standalone",
+  "display": "fullscreen",
   "orientation": "portrait",
-  "background_color": "#faf6f0",
-  "theme_color": "#d96b27",
+  "background_color": "#14100d",
+  "theme_color": "#14100d",
   "categories": ["lifestyle", "health", "wellness"],
   "icons": [
     {

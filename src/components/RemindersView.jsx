@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, BellOff, Clock, Lock, Send, Smartphone, Timer, Volume2 } from 'lucide-react';
+import { AlarmClock, Bell, BellOff, Clock, Lock, Send, Smartphone, Timer, Volume2 } from 'lucide-react';
 import { formatTime12h } from '../utils/date.js';
 import { SOUND_PACKS, playBeadTap, playSingingBowl } from '../utils/audio.js';
 
@@ -10,6 +10,10 @@ export default function RemindersView({
   onUpdateMantraMeta,
   onSavePreferences,
   onTestNotification,
+  onSyncPhoneAlarms,
+  onTestPhoneNotification,
+  scheduledAlarmCount = 0,
+  isAndroid = false,
   onRequireSignIn,
   user,
   notificationPermission,
@@ -205,10 +209,62 @@ export default function RemindersView({
           </div>
 
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-            Reminders trigger via your browser notification service while the app is open or when you reopen it after the scheduled time. Closed-app server push is ready in the service worker, and requires a separate scheduled push server to deliver when the app is completely closed.
+            In a web browser, reminders fire while the app is open. On Android with the <strong>Nitya Japa v1.5.0 APK</strong>, tap <strong>Sync Alarms to Phone</strong> below so reminders fire right on time even when the app is completely closed or offline.
           </p>
         </form>
       </div>
+
+      {/* Native Android AlarmManager Sync */}
+      {isAndroid && (
+        <div
+          className="rounded-2xl p-4 sm:p-5 space-y-3"
+          style={{
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--accent)',
+            boxShadow: 'var(--shadow)',
+          }}
+        >
+          <div className="flex items-start gap-3">
+            <div
+              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+              style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              <AlarmClock className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold">Scheduled Phone Alarms (Works When Closed)</h3>
+              <p className="text-xs mt-0.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                {scheduledAlarmCount > 0
+                  ? `${scheduledAlarmCount} active ${scheduledAlarmCount === 1 ? 'reminder' : 'reminders'} ready to sync to your phone’s alarm clock.`
+                  : 'Turn on the default reminder or any per-mantra reminder, then sync here.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onSyncPhoneAlarms}
+              className="px-4 py-2.5 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+              style={{ background: 'var(--accent)' }}
+            >
+              <AlarmClock className="w-3.5 h-3.5" />
+              Sync Alarms to Phone
+            </button>
+            <button
+              type="button"
+              onClick={onTestPhoneNotification}
+              className="px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              style={{ background: 'var(--bg-soft)', color: 'var(--text)' }}
+            >
+              <Send className="w-3.5 h-3.5" />
+              Test Phone Alert
+            </button>
+          </div>
+          <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            Tap <strong>Sync Alarms to Phone</strong> whenever you change reminder times or toggle reminders on/off.
+          </p>
+        </div>
+      )}
 
       {/* Per-Mantra Reminder Schedules */}
       <div
@@ -462,7 +518,7 @@ export default function RemindersView({
         className="rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs"
         style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-muted)' }}
       >
-        <span>Nitya Japa · v1.4.2</span>
+        <span>Nitya Japa · v1.5.0</span>
         <span>Refresh app anytime in Settings</span>
       </div>
     </div>
