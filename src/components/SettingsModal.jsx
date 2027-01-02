@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Maximize2, Minimize2, RefreshCw, Settings, X } from 'lucide-react';
+import { CircleDot, Maximize2, Minimize2, RefreshCw, Rows3, Settings, X } from 'lucide-react';
 
 export async function performHardAppRefresh() {
   try {
@@ -25,6 +25,8 @@ export default function SettingsModal({
   onClose,
   theme,
   onCycleTheme,
+  counterStyle = 'ring',
+  onChangeCounterStyle,
   isFullscreen = false,
   onToggleFullscreen,
 }) {
@@ -47,7 +49,7 @@ export default function SettingsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-modal-title"
-        className="w-full max-w-sm rounded-3xl p-5 space-y-4 animate-float-in"
+        className="w-full max-w-sm rounded-3xl p-5 space-y-4 animate-float-in max-h-[90vh] overflow-y-auto"
         style={{
           background: 'var(--bg-elevated)',
           border: '1px solid var(--border)',
@@ -69,6 +71,49 @@ export default function SettingsModal({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Counter Style selector: keep circular Ring tap + add vertical Scroll Beads */}
+        <div
+          className="rounded-2xl p-3.5 space-y-2.5"
+          style={{ background: 'var(--bg-soft)' }}
+        >
+          <div>
+            <div className="text-sm font-medium">Counter Style</div>
+            <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              {counterStyle === 'scroll'
+                ? 'Vertical 5-bead strand — swipe up to count'
+                : 'Classic circular mala ring — tap to count'}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onChangeCounterStyle && onChangeCounterStyle('ring')}
+              className="py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              style={{
+                background: counterStyle === 'ring' ? 'var(--accent)' : 'var(--bg-elevated)',
+                color: counterStyle === 'ring' ? '#fff' : 'var(--text)',
+                border: counterStyle === 'ring' ? '1px solid var(--accent)' : '1px solid var(--border)',
+              }}
+            >
+              <CircleDot className="w-3.5 h-3.5" />
+              Mala Ring
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeCounterStyle && onChangeCounterStyle('scroll')}
+              className="py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              style={{
+                background: counterStyle === 'scroll' ? 'var(--accent)' : 'var(--bg-elevated)',
+                color: counterStyle === 'scroll' ? '#fff' : 'var(--text)',
+                border: counterStyle === 'scroll' ? '1px solid var(--accent)' : '1px solid var(--border)',
+              }}
+            >
+              <Rows3 className="w-3.5 h-3.5" />
+              Scroll Beads
+            </button>
+          </div>
         </div>
 
         {/* Full Screen toggle to hide Android status/notification panel */}
@@ -154,7 +199,7 @@ export default function SettingsModal({
         </div>
 
         <div className="flex items-center justify-between text-[11px] pt-1" style={{ color: 'var(--text-muted)' }}>
-          <span>Nitya Japa · v1.5.1</span>
+          <span>Nitya Japa · v1.6.0</span>
           <span>Offline ready</span>
         </div>
       </div>

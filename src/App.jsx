@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase.js';
 import MalaRing from './components/MalaRing.jsx';
+import ScrollBeads from './components/ScrollBeads.jsx';
 import FocusOverlay from './components/FocusOverlay.jsx';
 import BulkAddModal from './components/BulkAddModal.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
@@ -226,6 +227,10 @@ export default function App() {
   });
 
   const [malaTheme, setMalaTheme] = useState(() => readPref('malaTheme', 'classic'));
+  const [counterStyle, setCounterStyle] = useState(() => {
+    const saved = readPref('counterStyle', 'ring');
+    return saved === 'scroll' ? 'scroll' : 'ring';
+  });
   const [soundPack, setSoundPack] = useState(() => readPref('soundPack', 'bowl'));
   const [script, setScript] = useState(() => readPref('script', 'devanagari'));
   const [showMeaning, setShowMeaning] = useState(() => readPref('showMeaning', true));
@@ -329,6 +334,12 @@ export default function App() {
   const handleChangeMalaTheme = useCallback((id) => {
     setMalaTheme(id);
     writePref('malaTheme', id);
+  }, []);
+
+  const handleChangeCounterStyle = useCallback((style) => {
+    const next = style === 'scroll' ? 'scroll' : 'ring';
+    setCounterStyle(next);
+    writePref('counterStyle', next);
   }, []);
 
   const handleChangeSoundPack = useCallback((id) => {
@@ -1772,18 +1783,32 @@ export default function App() {
 
         {activeTab === 'chant' && (
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(340px,400px)] gap-5 lg:gap-10 items-center animate-float-in lg:pt-2">
-            {/* Mala Ring */}
-            <div className="flex flex-col items-center order-2 lg:order-1">
-              <MalaRing
-                beadsInMala={beadsInMala}
-                beadsPerMala={beadsPerMala}
-                todayCount={todayCount}
-                dailyGoal={activeMantraGoal}
-                onTap={handleCount}
-                pulseKey={pulseKey}
-                goalMet={goalMet}
-                malaTheme={malaTheme}
-              />
+            {/* Counter: Classic Mala Ring or Vertical Scroll Beads */}
+            <div className="flex flex-col items-center order-2 lg:order-1 w-full">
+              {counterStyle === 'scroll' ? (
+                <ScrollBeads
+                  beadsInMala={beadsInMala}
+                  beadsPerMala={beadsPerMala}
+                  todayCount={todayCount}
+                  dailyGoal={activeMantraGoal}
+                  onTap={handleCount}
+                  onUndo={handleUndo}
+                  goalMet={goalMet}
+                  malaTheme={malaTheme}
+                  onSwitchToRing={() => handleChangeCounterStyle('ring')}
+                />
+              ) : (
+                <MalaRing
+                  beadsInMala={beadsInMala}
+                  beadsPerMala={beadsPerMala}
+                  todayCount={todayCount}
+                  dailyGoal={activeMantraGoal}
+                  onTap={handleCount}
+                  pulseKey={pulseKey}
+                  goalMet={goalMet}
+                  malaTheme={malaTheme}
+                />
+              )}
             </div>
 
             {/* Right Column: Mantra + Timer + Controls */}
@@ -2339,12 +2364,14 @@ export default function App() {
         isIos={isIos}
       />
 
-      {/* Separate Settings Modal (with Full Screen & Refresh app) */}
+      {/* Separate Settings Modal (with Counter Style, Full Screen & Refresh app) */}
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         theme={theme}
         onCycleTheme={cycleTheme}
+        counterStyle={counterStyle}
+        onChangeCounterStyle={handleChangeCounterStyle}
         isFullscreen={isFullscreen}
         onToggleFullscreen={toggleFullscreen}
       />

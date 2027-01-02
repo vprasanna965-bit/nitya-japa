@@ -518,7 +518,7 @@ export default function RemindersView({
         className="rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs"
         style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-muted)' }}
       >
-        <span>Nitya Japa · v1.5.1</span>
+        <span>Nitya Japa · v1.6.0</span>
         <span>Refresh app anytime in Settings</span>
       </div>
     </div>
