@@ -2,48 +2,136 @@ import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { ChevronUp, CircleDot, Rows3 } from 'lucide-react';
 import { getMalaTheme } from '../utils/themes.js';
 
-const BEAD_SPACING = 66; // px between bead centers on the vertical cord
-const BEAD_SIZE = 54; // px diameter of each bead
-const VISIBLE_HALF_HEIGHT = 178; // shows ~5 beads cleanly with soft top/bottom fade
+const BEAD_SPACING = 70; // px between bead centers
+const BEAD_SIZE = 56; // px base diameter
+const HALF_VIEW = 186; // total viewport height = 372px (shows 5 crisp beads + 2 fading)
+const SPRING_STIFFNESS = 0.22; // smooth damped glide factor per 16ms frame
+const WHEEL_STEP = 58;
 
-// Subtle spherical material palettes matching MALA_THEMES
-const BEAD_SHADES = {
+const BEAD_PALETTES = {
   classic: {
-    highlight: '#f4a261',
-    mid: '#d96b27',
-    deep: '#6b2c0d',
-    cord: '#c79438',
-    knot: '#9d7229',
+    light: '#ffb97d',
+    mid: '#df722c',
+    dark: '#6f2d0d',
+    rim: '#ffddba',
+    cordA: '#d4a34c',
+    cordB: '#8e6520',
+    glow: 'rgba(223, 114, 44, 0.45)',
+    texture: 'lacquer',
   },
   rudraksha: {
-    highlight: '#b8764b',
-    mid: '#7a3f1d',
-    deep: '#2f1609',
-    cord: '#a87d4b',
-    knot: '#785630',
+    light: '#c48353',
+    mid: '#7d401e',
+    dark: '#2a1206',
+    rim: '#e2b086',
+    cordA: '#c49860',
+    cordB: '#6e4c24',
+    glow: 'rgba(184, 115, 51, 0.45)',
+    texture: 'rudraksha',
   },
   tulsi: {
-    highlight: '#92b69b',
-    mid: '#567d61',
-    deep: '#223628',
-    cord: '#c7a454',
-    knot: '#947838',
+    light: '#a4caa9',
+    mid: '#568061',
+    dark: '#1f3626',
+    rim: '#d5ead8',
+    cordA: '#d1b063',
+    cordB: '#856b31',
+    glow: 'rgba(91, 130, 102, 0.45)',
+    texture: 'wood',
   },
   sandalwood: {
-    highlight: '#f0cc8e',
-    mid: '#c68b3c',
-    deep: '#684314',
-    cord: '#d4a65e',
-    knot: '#9b7438',
+    light: '#f7dba2',
+    mid: '#c98e3d',
+    dark: '#613c10',
+    rim: '#fff0cc',
+    cordA: '#e0b36a',
+    cordB: '#8c662b',
+    glow: 'rgba(212, 154, 69, 0.45)',
+    texture: 'wood',
   },
   crystal: {
-    highlight: '#dcecf7',
-    mid: '#6b9ac4',
-    deep: '#244564',
-    cord: '#9db4c8',
-    knot: '#6c879e',
+    light: '#eef6fc',
+    mid: '#7ca8ce',
+    dark: '#234666',
+    rim: '#ffffff',
+    cordA: '#c2d4e4',
+    cordB: '#677f94',
+    glow: 'rgba(125, 169, 209, 0.5)',
+    texture: 'crystal',
   },
 };
+
+function BeadTexture({ texture, idSuffix, isGuru, isGoalCenter }) {
+  if (isGuru) {
+    return (
+      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+        <defs>
+          <radialGradient id={`guru-${idSuffix}`} cx="34%" cy="30%" r="68%">
+            <stop offset="0%" stopColor="#fff4c4" />
+            <stop offset="40%" stopColor="#e2b14a" />
+            <stop offset="78%" stopColor="#9c6c18" />
+            <stop offset="100%" stopColor="#5c3b07" />
+          </radialGradient>
+        </defs>
+        <circle cx="50" cy="50" r="49" fill={`url(#guru-${idSuffix})`} />
+        {/* Ornamental guru band */}
+        <ellipse cx="50" cy="50" rx="46" ry="8" fill="none" stroke="#fff4c4" strokeOpacity="0.45" strokeWidth="1.6" />
+        <ellipse cx="50" cy="50" rx="47" ry="4" fill="none" stroke="#613d07" strokeOpacity="0.4" strokeWidth="1.2" />
+        <circle cx="34" cy="28" r="11" fill="#ffffff" fillOpacity="0.34" />
+      </svg>
+    );
+  }
+
+  if (texture === 'rudraksha') {
+    return (
+      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+        {/* Carved mukhi grooves radiating from top to bottom cord hole */}
+        <path d="M50 4 C32 22, 32 78, 50 96" fill="none" stroke="#240e04" strokeOpacity="0.48" strokeWidth="2.4" />
+        <path d="M50 4 C14 26, 14 74, 50 96" fill="none" stroke="#240e04" strokeOpacity="0.4" strokeWidth="2.1" />
+        <path d="M50 4 C68 22, 68 78, 50 96" fill="none" stroke="#240e04" strokeOpacity="0.48" strokeWidth="2.4" />
+        <path d="M50 4 C86 26, 86 74, 50 96" fill="none" stroke="#240e04" strokeOpacity="0.4" strokeWidth="2.1" />
+        <path d="M50 4 L50 96" fill="none" stroke="#1e0b02" strokeOpacity="0.52" strokeWidth="2" />
+        {/* Ridge highlights */}
+        <path d="M46 10 C35 30, 35 70, 46 90" fill="none" stroke="#e2a878" strokeOpacity="0.22" strokeWidth="1.5" />
+        <path d="M56 10 C67 30, 67 70, 56 90" fill="none" stroke="#e2a878" strokeOpacity="0.16" strokeWidth="1.2" />
+        <path d="M22 44 Q50 38 78 44" fill="none" stroke="#240e04" strokeOpacity="0.22" strokeWidth="1.4" />
+        <path d="M18 58 Q50 64 82 58" fill="none" stroke="#240e04" strokeOpacity="0.22" strokeWidth="1.4" />
+        <circle cx="34" cy="27" r="9" fill="#ffffff" fillOpacity={isGoalCenter ? '0.24' : '0.18'} />
+      </svg>
+    );
+  }
+
+  if (texture === 'wood') {
+    return (
+      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+        <path d="M16 32 Q50 22 84 36" fill="none" stroke="#000000" strokeOpacity="0.14" strokeWidth="2" />
+        <path d="M8 50 Q50 40 92 52" fill="none" stroke="#000000" strokeOpacity="0.16" strokeWidth="2.2" />
+        <path d="M14 68 Q50 60 86 70" fill="none" stroke="#000000" strokeOpacity="0.13" strokeWidth="1.8" />
+        <path d="M24 22 Q52 16 76 24" fill="none" stroke="#ffffff" strokeOpacity="0.16" strokeWidth="1.5" />
+        <ellipse cx="34" cy="27" rx="14" ry="8" transform="rotate(-24 34 27)" fill="#ffffff" fillOpacity="0.28" />
+      </svg>
+    );
+  }
+
+  if (texture === 'crystal') {
+    return (
+      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+        <ellipse cx="33" cy="26" rx="17" ry="10" transform="rotate(-28 33 26)" fill="#ffffff" fillOpacity="0.62" />
+        <ellipse cx="64" cy="73" rx="14" ry="6" transform="rotate(-26 64 73)" fill="#d6ecff" fillOpacity="0.34" />
+        <circle cx="50" cy="50" r="46" fill="none" stroke="#ffffff" strokeOpacity="0.38" strokeWidth="2" />
+        <circle cx="67" cy="30" r="3.2" fill="#ffffff" fillOpacity="0.72" />
+      </svg>
+    );
+  }
+
+  // Classic lacquered saffron bead
+  return (
+    <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+      <ellipse cx="34" cy="26" rx="15" ry="9" transform="rotate(-24 34 26)" fill="#ffffff" fillOpacity="0.4" />
+      <path d="M20 72 Q50 86 80 70" fill="none" stroke="#ffd8b0" strokeOpacity="0.22" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 export default function ScrollBeads({
   beadsInMala,
@@ -58,98 +146,173 @@ export default function ScrollBeads({
   onSwitchToRing,
 }) {
   const theme = getMalaTheme(malaTheme);
-  const shade = BEAD_SHADES[malaTheme] || BEAD_SHADES.classic;
+  const pal = BEAD_PALETTES[malaTheme] || BEAD_PALETTES.classic;
 
-  // Offset tracks continuous drag/scroll displacement in px (negative = moved up = +1)
-  const [dragOffset, setDragOffset] = useState(0);
+  // Continuous bead position driven by rAF spring physics (so EVERY tap, flick, drag & wheel glides smoothly!)
+  const [visualPos, setVisualPos] = useState(todayCount);
   const [isDragging, setIsDragging] = useState(false);
-  const [flashKey, setFlashKey] = useState(0);
-  const [lastDelta, setLastDelta] = useState(0); // +1 or -1 for subtle badge flash
-  const [beadIndex, setBeadIndex] = useState(0); // integer virtual bead offset for smooth infinite strand
+  const [pulseKey, setPulseKey] = useState(0);
+  const [lastDelta, setLastDelta] = useState(0); // +1 | -1 | 0
 
-  const dragStartYRef = useRef(0);
+  const visualPosRef = useRef(todayCount);
+  const targetPosRef = useRef(todayCount);
+  const velocityRef = useRef(0);
+  const committedCountRef = useRef(todayCount);
+  const rafRef = useRef(null);
+
+  const draggingRef = useRef(false);
+  const activePointerIdRef = useRef(null);
+  const startYRef = useRef(0);
   const lastYRef = useRef(0);
-  const accumRef = useRef(0);
+  const lastTimeRef = useRef(0);
   const movedRef = useRef(false);
   const wheelAccumRef = useRef(0);
   const wheelTimerRef = useRef(null);
-  const activePointerIdRef = useRef(null);
   const flashTimerRef = useRef(null);
+  const onTapRef = useRef(onTap);
+  const onUndoRef = useRef(onUndo);
+  const disabledRef = useRef(disabled);
 
-  const triggerStep = useCallback(
-    (direction) => {
-      if (disabled) return;
-      if (direction > 0) {
-        setBeadIndex((prev) => prev + 1);
-        setLastDelta(1);
-        setFlashKey((k) => k + 1);
-        if (onTap) onTap();
-      } else if (direction < 0 && todayCount > 0) {
-        setBeadIndex((prev) => prev - 1);
-        setLastDelta(-1);
-        setFlashKey((k) => k + 1);
-        if (onUndo) onUndo();
+  useEffect(() => { onTapRef.current = onTap; }, [onTap]);
+  useEffect(() => { onUndoRef.current = onUndo; }, [onUndo]);
+  useEffect(() => { disabledRef.current = disabled; }, [disabled]);
+
+  const fireFeedback = useCallback((dir) => {
+    setLastDelta(dir);
+    setPulseKey((k) => k + 1);
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = setTimeout(() => setLastDelta(0), 680);
+  }, []);
+
+  const stopAnim = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const startSpringLoop = useCallback(() => {
+    if (rafRef.current !== null) return;
+
+    const tick = () => {
+      if (draggingRef.current) {
+        rafRef.current = null;
+        return;
       }
-      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
-      flashTimerRef.current = setTimeout(() => setLastDelta(0), 650);
-    },
-    [disabled, onTap, onUndo, todayCount]
-  );
+
+      const curr = visualPosRef.current;
+      const target = targetPosRef.current;
+      const diff = target - curr;
+
+      // Damped spring easing — silky glide with subtle organic settle
+      const next = curr + diff * SPRING_STIFFNESS;
+
+      if (Math.abs(diff) < 0.0025) {
+        visualPosRef.current = target;
+        setVisualPos(target);
+        rafRef.current = null;
+        return;
+      }
+
+      visualPosRef.current = next;
+      setVisualPos(next);
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+  }, []);
+
+  // Keep strand in sync with external count changes (Spacebar, Undo button, Reset, Mantra switch, +1 Mala)
+  useEffect(() => {
+    const prev = committedCountRef.current;
+    if (todayCount === prev) return;
+    committedCountRef.current = todayCount;
+
+    const delta = todayCount - prev;
+    if (Math.abs(delta) === 1 && !draggingRef.current) {
+      // Smoothly glide 1 bead (e.g. Spacebar or Undo button!)
+      targetPosRef.current = todayCount;
+      fireFeedback(delta > 0 ? 1 : -1);
+      startSpringLoop();
+    } else if (!draggingRef.current) {
+      // Jump cleanly on mantra switch / bulk add / reset without wild spinning
+      stopAnim();
+      visualPosRef.current = todayCount;
+      targetPosRef.current = todayCount;
+      setVisualPos(todayCount);
+    }
+  }, [todayCount, fireFeedback, startSpringLoop, stopAnim]);
 
   useEffect(() => {
     return () => {
+      stopAnim();
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
       if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current);
     };
-  }, []);
+  }, [stopAnim]);
+
+  const commitIfCrossed = useCallback(
+    (pos) => {
+      const snapped = Math.max(0, Math.round(pos));
+      while (committedCountRef.current < snapped) {
+        if (disabledRef.current) break;
+        committedCountRef.current += 1;
+        fireFeedback(1);
+        if (onTapRef.current) onTapRef.current();
+      }
+      while (committedCountRef.current > snapped && committedCountRef.current > 0) {
+        if (disabledRef.current) break;
+        committedCountRef.current -= 1;
+        fireFeedback(-1);
+        if (onUndoRef.current) onUndoRef.current();
+      }
+    },
+    [fireFeedback]
+  );
 
   const handlePointerDown = (e) => {
-    if (disabled) return;
-    if (activePointerIdRef.current !== null) return;
+    if (disabled || activePointerIdRef.current !== null) return;
+    stopAnim();
     activePointerIdRef.current = e.pointerId;
+    draggingRef.current = true;
+    setIsDragging(true);
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // Ignore pointer capture issues
+      // Ignore
     }
-    dragStartYRef.current = e.clientY;
+    startYRef.current = e.clientY;
     lastYRef.current = e.clientY;
-    accumRef.current = 0;
+    lastTimeRef.current = performance.now();
+    velocityRef.current = 0;
     movedRef.current = false;
-    setIsDragging(true);
   };
 
   const handlePointerMove = (e) => {
     if (activePointerIdRef.current !== e.pointerId) return;
+    const now = performance.now();
     const dy = e.clientY - lastYRef.current;
+    const dt = Math.max(8, now - lastTimeRef.current);
     lastYRef.current = e.clientY;
+    lastTimeRef.current = now;
 
-    if (Math.abs(e.clientY - dragStartYRef.current) > 8) {
+    if (Math.abs(e.clientY - startYRef.current) > 7) {
       movedRef.current = true;
     }
 
-    accumRef.current += dy;
+    // Swiping UP (negative dy) advances the strand (+pos)
+    const dBeads = -dy / BEAD_SPACING;
+    velocityRef.current = (dBeads / dt) * 16; // bead units per 16ms frame
 
-    // Swiping UP (negative accum) crosses the count line -> +1
-    while (accumRef.current <= -BEAD_SPACING) {
-      accumRef.current += BEAD_SPACING;
-      triggerStep(1);
+    let nextPos = visualPosRef.current + dBeads;
+    // Soft rubber-band resistance below 0
+    if (nextPos < 0) {
+      nextPos = Math.max(-0.32, nextPos * 0.35);
     }
 
-    // Swiping DOWN (positive accum) rolls back a bead -> -1 (if count > 0)
-    while (accumRef.current >= BEAD_SPACING) {
-      accumRef.current -= BEAD_SPACING;
-      if (todayCount > 0) {
-        triggerStep(-1);
-      } else {
-        accumRef.current = 0;
-        break;
-      }
-    }
-
-    // Gentle resistance when trying to pull down at 0
-    const clamped = todayCount === 0 && accumRef.current > 0 ? accumRef.current * 0.25 : accumRef.current;
-    setDragOffset(clamped);
+    visualPosRef.current = nextPos;
+    setVisualPos(nextPos);
+    commitIfCrossed(nextPos);
   };
 
   const finishPointer = (e) => {
@@ -160,35 +323,51 @@ export default function ScrollBeads({
       // Ignore
     }
     activePointerIdRef.current = null;
+    draggingRef.current = false;
     setIsDragging(false);
 
     if (!movedRef.current) {
-      // Quick tap counts +1 just like the circular ring
-      triggerStep(1);
-    } else if (accumRef.current <= -BEAD_SPACING * 0.42) {
-      // Commit partial upward flick cleanly
-      triggerStep(1);
-    } else if (accumRef.current >= BEAD_SPACING * 0.5 && todayCount > 0) {
-      triggerStep(-1);
+      // Quick tap glides smoothly UP by 1 full bead!
+      const nextTarget = committedCountRef.current + 1;
+      targetPosRef.current = nextTarget;
+      committedCountRef.current = nextTarget;
+      fireFeedback(1);
+      if (onTapRef.current) onTapRef.current();
+      startSpringLoop();
+      return;
     }
 
-    accumRef.current = 0;
-    setDragOffset(0);
+    // Momentum projection so even a quick gentle flick smoothly glides to the next bead(s)
+    const momentum = Math.max(-2.5, Math.min(2.5, velocityRef.current * 5.2));
+    const projected = Math.max(0, Math.round(visualPosRef.current + momentum));
+    targetPosRef.current = projected;
+    commitIfCrossed(projected);
+    startSpringLoop();
   };
 
   const handleWheel = (e) => {
     if (disabled) return;
     e.preventDefault();
     wheelAccumRef.current += e.deltaY;
-    // Standard scroll down (deltaY > 0) moves strand upward like natural content scroll
-    while (wheelAccumRef.current >= 56) {
-      wheelAccumRef.current -= 56;
-      triggerStep(1);
+    while (wheelAccumRef.current >= WHEEL_STEP) {
+      wheelAccumRef.current -= WHEEL_STEP;
+      const next = Math.max(0, committedCountRef.current + 1);
+      targetPosRef.current = next;
+      committedCountRef.current = next;
+      fireFeedback(1);
+      if (onTapRef.current) onTapRef.current();
+      startSpringLoop();
     }
-    while (wheelAccumRef.current <= -56) {
-      wheelAccumRef.current += 56;
-      if (todayCount > 0) triggerStep(-1);
-      else {
+    while (wheelAccumRef.current <= -WHEEL_STEP) {
+      wheelAccumRef.current += WHEEL_STEP;
+      if (committedCountRef.current > 0) {
+        const next = committedCountRef.current - 1;
+        targetPosRef.current = next;
+        committedCountRef.current = next;
+        fireFeedback(-1);
+        if (onUndoRef.current) onUndoRef.current();
+        startSpringLoop();
+      } else {
         wheelAccumRef.current = 0;
         break;
       }
@@ -199,9 +378,13 @@ export default function ScrollBeads({
     }, 180);
   };
 
-  // Render 7 beads (5 clearly visible + 2 entering/exiting smoothly through fade mask)
-  const slots = [-3, -2, -1, 0, 1, 2, 3];
+  // Render 7 beads centered around Math.floor(visualPos) so scrolling stays infinite at 60fps
+  const baseIdx = Math.floor(visualPos);
+  const visibleBeads = [-3, -2, -1, 0, 1, 2, 3, 4].map((offset) => baseIdx + offset);
   const goalPct = dailyGoal > 0 ? Math.min(100, Math.round((todayCount / dailyGoal) * 100)) : 0;
+  const malaPct = beadsPerMala > 0 ? Math.min(1, (beadsInMala % beadsPerMala || (beadsInMala > 0 ? beadsPerMala : 0)) / beadsPerMala) : 0;
+  const haloRadius = 38;
+  const haloCircumference = 2 * Math.PI * haloRadius;
 
   return (
     <div className="w-full max-w-md mx-auto flex flex-col items-center select-none py-1">
@@ -216,7 +399,7 @@ export default function ScrollBeads({
           </span>
           <span
             key={`scroll-num-${beadsInMala}`}
-            className="font-serif-display tabular-nums text-[clamp(2.8rem,12vw,4.5rem)] leading-none font-semibold animate-soft-pulse"
+            className="font-serif-display tabular-nums text-[clamp(2.9rem,12vw,4.7rem)] leading-none font-semibold animate-soft-pulse"
             style={{ color: goalMet ? 'var(--sage)' : 'var(--text)' }}
           >
             {beadsInMala}
@@ -232,11 +415,11 @@ export default function ScrollBeads({
           </span>
         </div>
 
-        {/* Center: Vertical 5-Bead Scrolling Strand */}
+        {/* Center: Smooth Infinite Vertical 5-Bead Strand */}
         <div
           role="button"
           tabIndex={0}
-          aria-label="Scroll or swipe up to count one bead"
+          aria-label="Swipe or scroll up to count one bead"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={finishPointer}
@@ -244,135 +427,165 @@ export default function ScrollBeads({
           onWheel={handleWheel}
           className="relative flex items-center justify-center cursor-grab active:cursor-grabbing focus:outline-none"
           style={{
-            width: '108px',
-            height: `${VISIBLE_HALF_HEIGHT * 2}px`,
+            width: '124px',
+            height: `${HALF_VIEW * 2}px`,
             touchAction: 'none',
             maskImage:
-              'linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%)',
+              'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
             WebkitMaskImage:
-              'linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%)',
+              'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
           }}
         >
-          {/* Vertical Silk Cord */}
+          {/* Braided Vertical Silk Cord */}
           <div
-            className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[3px] pointer-events-none"
+            className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[4px] rounded-full pointer-events-none"
             style={{
-              background: `linear-gradient(to bottom, transparent, ${shade.cord} 12%, ${shade.cord} 88%, transparent)`,
-              opacity: 0.72,
+              background: `repeating-linear-gradient(45deg, ${pal.cordA} 0px, ${pal.cordA} 3px, ${pal.cordB} 3px, ${pal.cordB} 6px)`,
+              boxShadow: 'inset 1px 0 1px rgba(255,255,255,0.22), 0 0 6px rgba(0,0,0,0.35)',
+              opacity: 0.88,
             }}
           />
 
-          {/* Subtle Glowing Horizontal Count Notch Line (upper-middle) */}
+          {/* Glowing Horizontal Count Notch Line */}
           <div
-            className="absolute left-0 right-0 pointer-events-none transition-all duration-150"
+            key={`notch-${pulseKey}`}
+            className={`absolute left-1 right-1 pointer-events-none ${pulseKey > 0 ? 'animate-notch-glow' : ''}`}
             style={{
-              top: 'calc(50% - 33px)',
-              height: lastDelta !== 0 ? '2px' : '1px',
+              top: '50%',
+              height: pulseKey > 0 && lastDelta !== 0 ? '2px' : '1.5px',
               background: `linear-gradient(to right, transparent, ${
                 goalMet ? 'var(--sage)' : theme.beadGuru
-              }, transparent)`,
-              boxShadow:
-                lastDelta !== 0
-                  ? `0 0 14px 2px ${goalMet ? 'var(--sage)' : theme.beadGuru}`
-                  : 'none',
-              opacity: lastDelta !== 0 ? 1 : 0.65,
+              } 50%, transparent)`,
+              boxShadow: `0 0 16px 2px ${goalMet ? 'rgba(92,145,107,0.55)' : pal.glow}`,
+              opacity: pulseKey > 0 ? 1 : 0.45,
             }}
           />
 
-          {/* Subtle Focus Halo around center bead */}
-          <div
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full pointer-events-none"
-            style={{
-              width: `${BEAD_SIZE + 16}px`,
-              height: `${BEAD_SIZE + 16}px`,
-              border: `1.5px solid ${goalMet ? 'var(--sage)' : theme.beadGuru}`,
-              opacity: isDragging ? 0.8 : 0.42,
-              boxShadow: isDragging ? `0 0 22px ${goalMet ? 'var(--sage)' : theme.beadGuru}44` : 'none',
-              transition: 'opacity 0.2s ease, box-shadow 0.2s ease',
-            }}
-          />
+          {/* Ripple Pulse Burst on each bead count */}
+          {pulseKey > 0 && (
+            <div
+              key={`ripple-${pulseKey}`}
+              className="absolute left-1/2 top-1/2 rounded-full pointer-events-none animate-bead-ripple"
+              style={{
+                width: `${BEAD_SIZE + 14}px`,
+                height: `${BEAD_SIZE + 14}px`,
+                border: `2px solid ${goalMet ? 'var(--sage)' : theme.beadGuru}`,
+              }}
+            />
+          )}
 
-          {/* Moving Bead Strand */}
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              transform: `translateY(${dragOffset}px)`,
-              transition: isDragging ? 'none' : 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)',
-            }}
+          {/* Subtle Mala Progress Halo around active center bead */}
+          <svg
+            viewBox="0 0 92 92"
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[92px] h-[92px] pointer-events-none"
+            aria-hidden="true"
           >
-            {slots.map((slot) => {
-              const virtualIdx = beadIndex + slot;
-              const actualBeadNum = todayCount + slot;
-              const isGuru =
-                beadsPerMala > 0 &&
-                actualBeadNum > 0 &&
-                actualBeadNum % beadsPerMala === 0;
-              const y = VISIBLE_HALF_HEIGHT + slot * BEAD_SPACING;
-              const distFromCenter = Math.abs(slot * BEAD_SPACING + dragOffset);
-              const scale = Math.max(0.84, 1 - distFromCenter / 900);
-              const isCenter = slot === 0;
+            <circle
+              cx="46"
+              cy="46"
+              r={haloRadius}
+              fill="none"
+              stroke={theme.beadGuru}
+              strokeOpacity="0.22"
+              strokeWidth="1.5"
+            />
+            <circle
+              cx="46"
+              cy="46"
+              r={haloRadius}
+              fill="none"
+              stroke={goalMet ? 'var(--sage)' : theme.beadGuru}
+              strokeOpacity={isDragging ? '0.95' : '0.68'}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeDasharray={haloCircumference}
+              strokeDashoffset={haloCircumference * (1 - malaPct)}
+              transform="rotate(-90 46 46)"
+              style={{ transition: 'stroke-dashoffset 0.25s ease-out, stroke-opacity 0.2s ease' }}
+            />
+          </svg>
 
-              return (
-                <React.Fragment key={virtualIdx}>
-                  {/* Small silk knot between beads */}
+          {/* Moving Continuous Beads & Silk Knots */}
+          {visibleBeads.map((idx) => {
+            if (idx < -1) return null;
+            const rel = idx - visualPos; // 0 = perfectly centered on the notch!
+            const y = HALF_VIEW + rel * BEAD_SPACING;
+            if (y < -60 || y > HALF_VIEW * 2 + 60) return null;
+
+            const dist = Math.abs(rel);
+            const scale = Math.max(0.76, 1.08 - dist * 0.14);
+            const opacity = Math.max(0, 1 - Math.max(0, dist - 1.75) * 0.6);
+            const isCenter = dist < 0.45;
+            const isGuru = beadsPerMala > 0 && idx > 0 && idx % beadsPerMala === 0;
+            const size = isGuru ? BEAD_SIZE + 5 : BEAD_SIZE;
+
+            return (
+              <React.Fragment key={idx}>
+                {/* Silk knot sitting on the cord between beads */}
+                <div
+                  className="absolute left-1/2 rounded-full pointer-events-none"
+                  style={{
+                    width: '9px',
+                    height: '9px',
+                    top: `${y - BEAD_SPACING / 2}px`,
+                    transform: `translate(-50%, -50%) scale(${Math.max(0.7, scale * 0.92)})`,
+                    opacity: opacity * 0.92,
+                    background: `radial-gradient(circle at 34% 30%, ${pal.cordA}, ${pal.cordB})`,
+                    boxShadow: '0 2px 4px rgba(0,0,0,0.45)',
+                  }}
+                />
+
+                {/* Tactile 3D Bead */}
+                <div
+                  className="absolute left-1/2 rounded-full overflow-hidden pointer-events-none"
+                  style={{
+                    width: `${size}px`,
+                    height: `${size}px`,
+                    top: `${y}px`,
+                    opacity,
+                    transform: `translate(-50%, -50%) scale(${scale})`,
+                    background: isGuru
+                      ? `radial-gradient(circle at 32% 28%, #fff1ba 0%, #e0ab3f 42%, #6d4708 100%)`
+                      : goalMet && isCenter
+                        ? 'radial-gradient(circle at 32% 28%, #a7dbb4 0%, var(--sage) 48%, #1e3b25 100%)'
+                        : `radial-gradient(circle at 32% 28%, ${pal.light} 0%, ${pal.mid} 48%, ${pal.dark} 100%)`,
+                    boxShadow: isCenter
+                      ? `0 12px 26px rgba(0,0,0,0.45), inset 0 -5px 10px rgba(0,0,0,0.38), 0 0 22px ${
+                          isGuru ? 'rgba(224,171,63,0.55)' : goalMet ? 'rgba(92,145,107,0.5)' : pal.glow
+                        }`
+                      : '0 6px 14px rgba(0,0,0,0.32), inset 0 -4px 8px rgba(0,0,0,0.34)',
+                  }}
+                >
+                  {/* Top & bottom cord-hole depth shadows */}
                   <div
-                    className="absolute left-1/2 rounded-full"
-                    style={{
-                      width: '8px',
-                      height: '8px',
-                      top: `${y - BEAD_SPACING / 2}px`,
-                      transform: 'translate(-50%, -50%)',
-                      background: `radial-gradient(circle at 35% 35%, ${shade.cord}, ${shade.knot})`,
-                      opacity: 0.9,
-                    }}
+                    className="absolute left-1/2 -translate-x-1/2 top-0 w-3 h-1.5 rounded-b-full"
+                    style={{ background: 'rgba(0,0,0,0.45)' }}
+                  />
+                  <div
+                    className="absolute left-1/2 -translate-x-1/2 bottom-0 w-3 h-1.5 rounded-t-full"
+                    style={{ background: 'rgba(0,0,0,0.52)' }}
                   />
 
-                  {/* Spherical Tactile Bead */}
-                  <div
-                    className="absolute left-1/2 rounded-full"
-                    style={{
-                      width: `${isGuru ? BEAD_SIZE + 4 : BEAD_SIZE}px`,
-                      height: `${isGuru ? BEAD_SIZE + 4 : BEAD_SIZE}px`,
-                      top: `${y}px`,
-                      transform: `translate(-50%, -50%) scale(${scale})`,
-                      background: isGuru
-                        ? `radial-gradient(circle at 32% 28%, #f8e3a3 0%, ${theme.beadGuru} 42%, #755013 100%)`
-                        : goalMet && isCenter
-                          ? 'radial-gradient(circle at 32% 28%, #9fd4ac 0%, var(--sage) 45%, #233f2a 100%)'
-                          : `radial-gradient(circle at 32% 28%, ${shade.highlight} 0%, ${shade.mid} 46%, ${shade.deep} 100%)`,
-                      boxShadow: isCenter
-                        ? `0 10px 24px rgba(0,0,0,0.4), inset 0 -4px 10px rgba(0,0,0,0.35), 0 0 18px ${
-                            isGuru ? theme.beadGuru : shade.mid
-                          }44`
-                        : '0 6px 14px rgba(0,0,0,0.28), inset 0 -3px 8px rgba(0,0,0,0.32)',
-                    }}
-                  >
-                    {/* Subtle natural wood / bead specular glint */}
-                    <div
-                      className="absolute rounded-full"
-                      style={{
-                        top: '16%',
-                        left: '22%',
-                        width: '32%',
-                        height: '20%',
-                        background: 'radial-gradient(circle, rgba(255,255,255,0.42) 0%, transparent 72%)',
-                        transform: 'rotate(-24deg)',
-                      }}
-                    />
-                  </div>
-                </React.Fragment>
-              );
-            })}
-          </div>
+                  <BeadTexture
+                    texture={pal.texture}
+                    idSuffix={`${malaTheme}-${Math.abs(idx)}`}
+                    isGuru={isGuru}
+                    isGoalCenter={goalMet && isCenter}
+                  />
+                </div>
+              </React.Fragment>
+            );
+          })}
 
-          {/* Brief +1 / -1 Flash Indicator near count line */}
+          {/* Floating +1 / -1 Drift Badge */}
           {lastDelta !== 0 && (
             <span
-              key={`delta-${flashKey}`}
-              className="pointer-events-none absolute right-0 text-xs font-bold tabular-nums animate-float-in"
+              key={`float-${pulseKey}`}
+              className="pointer-events-none absolute right-0 text-sm font-bold tabular-nums animate-plus-one"
               style={{
-                top: 'calc(50% - 46px)',
+                top: 'calc(50% - 42px)',
                 color: lastDelta > 0 ? (goalMet ? 'var(--sage)' : theme.beadGuru) : 'var(--text-muted)',
+                textShadow: '0 2px 8px rgba(0,0,0,0.45)',
               }}
             >
               {lastDelta > 0 ? '+1' : '-1'}
@@ -380,10 +593,13 @@ export default function ScrollBeads({
           )}
         </div>
 
-        {/* Right: Swipe Up Cue & Quick Ring/Scroll Toggle */}
+        {/* Right: Animated Swipe Up Cue & Quick Ring/Scroll Toggle */}
         <div className="flex flex-col items-start pl-1 sm:pl-2 gap-4">
-          <div className="flex flex-col items-center gap-0.5 opacity-70" style={{ color: 'var(--text-muted)' }}>
-            <ChevronUp className="w-4 h-4 -mb-2" />
+          <div
+            className="flex flex-col items-center gap-0.5 animate-swipe-cue"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <ChevronUp className="w-4 h-4 -mb-2.5" />
             <ChevronUp className="w-4 h-4" />
             <span className="text-[10px] font-medium mt-1">Swipe up</span>
           </div>
@@ -410,7 +626,7 @@ export default function ScrollBeads({
       </div>
 
       <p className="text-[11px] mt-2 text-center" style={{ color: 'var(--text-muted)' }}>
-        Swipe up to count · Swipe down to undo · Tap also counts
+        Swipe or flick up · Swipe down to undo · Tap also glides
       </p>
     </div>
   );

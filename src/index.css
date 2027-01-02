@@ -157,3 +157,67 @@ a,
 .animate-soft-pulse {
   animation: soft-pulse 0.32s ease-out;
 }
+
+@keyframes bead-ripple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.88);
+    opacity: 0.78;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.75);
+    opacity: 0;
+  }
+}
+
+.animate-bead-ripple {
+  animation: bead-ripple 0.58s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes plus-one-float {
+  0% {
+    transform: translateY(6px) scale(0.85);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1.08);
+  }
+  100% {
+    transform: translateY(-28px) scale(0.95);
+    opacity: 0;
+  }
+}
+
+.animate-plus-one {
+  animation: plus-one-float 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes swipe-cue {
+  0%, 100% {
+    transform: translateY(3px);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateY(-5px);
+    opacity: 0.95;
+  }
+}
+
+.animate-swipe-cue {
+  animation: swipe-cue 1.8s ease-in-out infinite;
+}
+
+@keyframes notch-glow {
+  0% {
+    opacity: 1;
+    transform: scaleX(1.08);
+  }
+  100% {
+    opacity: 0.52;
+    transform: scaleX(1);
+  }
+}
+
+.animate-notch-glow {
+  animation: notch-glow 0.48s ease-out forwards;
+}
