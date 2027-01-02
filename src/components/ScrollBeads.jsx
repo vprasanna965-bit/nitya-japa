@@ -1,5 +1,5 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
-import { ChevronUp, CircleDot, Rows3 } from 'lucide-react';
+import { ChevronUp } from 'lucide-react';
 import { getMalaTheme } from '../utils/themes.js';
 
 const BEAD_SPACING = 70; // px between bead centers
@@ -143,7 +143,7 @@ export default function ScrollBeads({
   goalMet,
   disabled,
   malaTheme = 'classic',
-  onSwitchToRing,
+  forceDark = false,
 }) {
   const theme = getMalaTheme(malaTheme);
   const pal = BEAD_PALETTES[malaTheme] || BEAD_PALETTES.classic;
@@ -386,6 +386,11 @@ export default function ScrollBeads({
   const haloRadius = 38;
   const haloCircumference = 2 * Math.PI * haloRadius;
 
+  const textColor = forceDark ? '#e6ddd2' : 'var(--text)';
+  const mutedColor = forceDark ? '#938376' : 'var(--text-muted)';
+  const pillBg = forceDark ? '#14110f' : 'var(--bg-soft)';
+  const sageColor = forceDark ? '#6fa67d' : 'var(--sage)';
+
   return (
     <div className="w-full max-w-md mx-auto flex flex-col items-center select-none py-1">
       <div className="w-full grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4 px-1">
@@ -393,23 +398,23 @@ export default function ScrollBeads({
         <div className="flex flex-col items-end pr-1 sm:pr-2 text-right">
           <span
             className="text-[10px] uppercase tracking-[0.2em] font-semibold mb-1"
-            style={{ color: goalMet ? 'var(--sage)' : 'var(--text-muted)' }}
+            style={{ color: goalMet ? sageColor : mutedColor }}
           >
             {goalMet ? 'Goal Met' : 'Current'}
           </span>
           <span
             key={`scroll-num-${beadsInMala}`}
             className="font-serif-display tabular-nums text-[clamp(2.9rem,12vw,4.7rem)] leading-none font-semibold animate-soft-pulse"
-            style={{ color: goalMet ? 'var(--sage)' : 'var(--text)' }}
+            style={{ color: goalMet ? sageColor : textColor }}
           >
             {beadsInMala}
           </span>
-          <span className="text-[11px] tabular-nums mt-1" style={{ color: 'var(--text-muted)' }}>
+          <span className="text-[11px] tabular-nums mt-1" style={{ color: mutedColor }}>
             of {beadsPerMala} beads
           </span>
           <span
             className="mt-2.5 text-[10px] sm:text-[11px] px-2.5 py-1 rounded-full tabular-nums font-semibold"
-            style={{ background: 'var(--bg-soft)', color: 'var(--text-muted)' }}
+            style={{ background: pillBg, color: mutedColor }}
           >
             {goalPct}% today
           </span>
@@ -593,39 +598,20 @@ export default function ScrollBeads({
           )}
         </div>
 
-        {/* Right: Animated Swipe Up Cue & Quick Ring/Scroll Toggle */}
-        <div className="flex flex-col items-start pl-1 sm:pl-2 gap-4">
+        {/* Right: Animated Swipe Up Cue */}
+        <div className="flex flex-col items-start pl-1 sm:pl-2">
           <div
             className="flex flex-col items-center gap-0.5 animate-swipe-cue"
-            style={{ color: 'var(--text-muted)' }}
+            style={{ color: mutedColor }}
           >
             <ChevronUp className="w-4 h-4 -mb-2.5" />
             <ChevronUp className="w-4 h-4" />
             <span className="text-[10px] font-medium mt-1">Swipe up</span>
           </div>
-
-          {onSwitchToRing && (
-            <button
-              type="button"
-              onClick={onSwitchToRing}
-              title="Switch to circular Mala Ring"
-              className="px-2.5 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
-              style={{
-                background: 'var(--bg-soft)',
-                border: '1px solid var(--border)',
-                color: 'var(--text)',
-              }}
-            >
-              <Rows3 className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-              <span>Scroll</span>
-              <span style={{ color: 'var(--text-muted)' }}>/</span>
-              <CircleDot className="w-3 h-3" style={{ color: 'var(--text-muted)' }} />
-            </button>
-          )}
         </div>
       </div>
 
-      <p className="text-[11px] mt-2 text-center" style={{ color: 'var(--text-muted)' }}>
+      <p className="text-[11px] mt-2 text-center" style={{ color: mutedColor }}>
         Swipe or flick up · Swipe down to undo · Tap also glides
       </p>
     </div>

@@ -199,7 +199,7 @@ export default function SettingsModal({
         </div>
 
         <div className="flex items-center justify-between text-[11px] pt-1" style={{ color: 'var(--text-muted)' }}>
-          <span>Nitya Japa · v1.6.1</span>
+          <span>Nitya Japa · v1.6.2</span>
           <span>Offline ready</span>
         </div>
       </div>

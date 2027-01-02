@@ -1795,7 +1795,6 @@ export default function App() {
                   onUndo={handleUndo}
                   goalMet={goalMet}
                   malaTheme={malaTheme}
-                  onSwitchToRing={() => handleChangeCounterStyle('ring')}
                 />
               ) : (
                 <MalaRing
@@ -2342,6 +2341,7 @@ export default function App() {
         pulseKey={pulseKey}
         wakeLockActive={wakeLockActive}
         malaTheme={malaTheme}
+        counterStyle={counterStyle}
         sessionSeconds={sessionSeconds}
         sessionBeads={sessionBeads}
       />

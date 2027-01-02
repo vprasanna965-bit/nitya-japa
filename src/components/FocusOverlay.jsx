@@ -1,6 +1,7 @@
 import React from 'react';
 import { Lock, Plus, Undo2, X } from 'lucide-react';
 import { getMalaTheme } from '../utils/themes.js';
+import ScrollBeads from './ScrollBeads.jsx';
 
 function formatElapsed(sec) {
   const m = Math.floor(sec / 60);
@@ -25,6 +26,7 @@ export default function FocusOverlay({
   pulseKey,
   wakeLockActive,
   malaTheme,
+  counterStyle = 'ring',
   sessionSeconds,
   sessionBeads,
 }) {
@@ -73,70 +75,118 @@ export default function FocusOverlay({
         </button>
       </div>
 
-      {/* Giant tap-anywhere surface for eyes-closed chanting */}
-      <button
-        type="button"
-        onClick={onTap}
-        aria-label="Tap anywhere to count one bead"
-        className="flex-1 w-full flex flex-col items-center justify-center px-6 text-center cursor-pointer focus:outline-none relative overflow-hidden"
-        style={{ touchAction: 'manipulation' }}
-      >
-        {pulseKey > 0 && (
-          <div
-            key={pulseKey}
-            className="animate-ripple pointer-events-none absolute w-72 h-72 rounded-full border-2"
-            style={{ borderColor: goalMet ? '#5c916b' : theme.beadActive }}
-          />
-        )}
-
-        <div className="max-w-md mb-6 space-y-1.5">
-          <div
-            className="font-serif-display text-2xl sm:text-3xl font-semibold leading-snug"
-            style={{ color: goalMet ? '#6fa67d' : '#e6ddd2' }}
-          >
-            {mantraDisplay.primary}
+      {counterStyle === 'scroll' ? (
+        <div className="flex-1 w-full flex flex-col items-center justify-center px-4 text-center overflow-hidden">
+          <div className="max-w-md mb-2 space-y-1">
+            <div
+              className="font-serif-display text-2xl sm:text-3xl font-semibold leading-snug"
+              style={{ color: goalMet ? '#6fa67d' : '#e6ddd2' }}
+            >
+              {mantraDisplay.primary}
+            </div>
+            {mantraDisplay.subtitle && (
+              <div className="text-xs tracking-wide" style={{ color: '#938376' }}>
+                {mantraDisplay.subtitle}
+              </div>
+            )}
+            {showMeaning && mantraDisplay.meaning && (
+              <div className="text-xs italic" style={{ color: '#786b60' }}>
+                {mantraDisplay.meaning}
+              </div>
+            )}
           </div>
-          {mantraDisplay.subtitle && (
-            <div className="text-xs tracking-wide" style={{ color: '#938376' }}>
-              {mantraDisplay.subtitle}
-            </div>
-          )}
-          {showMeaning && mantraDisplay.meaning && (
-            <div className="text-xs italic pt-1" style={{ color: '#786b60' }}>
-              {mantraDisplay.meaning}
-            </div>
-          )}
-        </div>
 
-        <div
-          key={`focus-${beadsInMala}`}
-          className="font-serif-display tabular-nums text-[clamp(5.5rem,26vw,10rem)] leading-none font-semibold animate-soft-pulse"
-          style={{ color: goalMet ? '#6fa67d' : theme.beadActive }}
-        >
-          {beadsInMala}
-        </div>
-
-        <div className="mt-3 text-sm tabular-nums" style={{ color: '#938376' }}>
-          of {beadsPerMala} beads · {completedMalasToday} {completedMalasToday === 1 ? 'mala' : 'malas'}
-        </div>
-
-        <div className="mt-6 w-56 h-1.5 rounded-full overflow-hidden" style={{ background: '#1c1713' }}>
-          <div
-            className="h-full rounded-full transition-all duration-300"
-            style={{
-              width: `${goalPct}%`,
-              background: goalMet ? '#5c916b' : theme.ringProgress,
-            }}
+          <ScrollBeads
+            beadsInMala={beadsInMala}
+            beadsPerMala={beadsPerMala}
+            todayCount={todayCount}
+            dailyGoal={dailyGoal}
+            onTap={onTap}
+            onUndo={onUndo}
+            goalMet={goalMet}
+            malaTheme={malaTheme}
+            forceDark
           />
-        </div>
-        <div className="mt-2 text-xs tabular-nums" style={{ color: '#786b60' }}>
-          {todayCount.toLocaleString()} / {dailyGoal.toLocaleString()} today ({goalPct}%)
-        </div>
 
-        <div className="mt-8 text-[11px] uppercase tracking-[0.22em]" style={{ color: '#5c5047' }}>
-          Tap anywhere to count
+          <div className="mt-2 w-56 h-1.5 rounded-full overflow-hidden" style={{ background: '#1c1713' }}>
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${goalPct}%`,
+                background: goalMet ? '#5c916b' : theme.ringProgress,
+              }}
+            />
+          </div>
+          <div className="mt-1.5 text-xs tabular-nums" style={{ color: '#786b60' }}>
+            {todayCount.toLocaleString()} / {dailyGoal.toLocaleString()} today ({goalPct}%)
+          </div>
         </div>
-      </button>
+      ) : (
+        /* Giant tap-anywhere surface for eyes-closed chanting (Mala Ring mode) */
+        <button
+          type="button"
+          onClick={onTap}
+          aria-label="Tap anywhere to count one bead"
+          className="flex-1 w-full flex flex-col items-center justify-center px-6 text-center cursor-pointer focus:outline-none relative overflow-hidden"
+          style={{ touchAction: 'manipulation' }}
+        >
+          {pulseKey > 0 && (
+            <div
+              key={pulseKey}
+              className="animate-ripple pointer-events-none absolute w-72 h-72 rounded-full border-2"
+              style={{ borderColor: goalMet ? '#5c916b' : theme.beadActive }}
+            />
+          )}
+
+          <div className="max-w-md mb-6 space-y-1.5">
+            <div
+              className="font-serif-display text-2xl sm:text-3xl font-semibold leading-snug"
+              style={{ color: goalMet ? '#6fa67d' : '#e6ddd2' }}
+            >
+              {mantraDisplay.primary}
+            </div>
+            {mantraDisplay.subtitle && (
+              <div className="text-xs tracking-wide" style={{ color: '#938376' }}>
+                {mantraDisplay.subtitle}
+              </div>
+            )}
+            {showMeaning && mantraDisplay.meaning && (
+              <div className="text-xs italic pt-1" style={{ color: '#786b60' }}>
+                {mantraDisplay.meaning}
+              </div>
+            )}
+          </div>
+
+          <div
+            key={`focus-${beadsInMala}`}
+            className="font-serif-display tabular-nums text-[clamp(5.5rem,26vw,10rem)] leading-none font-semibold animate-soft-pulse"
+            style={{ color: goalMet ? '#6fa67d' : theme.beadActive }}
+          >
+            {beadsInMala}
+          </div>
+
+          <div className="mt-3 text-sm tabular-nums" style={{ color: '#938376' }}>
+            of {beadsPerMala} beads · {completedMalasToday} {completedMalasToday === 1 ? 'mala' : 'malas'}
+          </div>
+
+          <div className="mt-6 w-56 h-1.5 rounded-full overflow-hidden" style={{ background: '#1c1713' }}>
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${goalPct}%`,
+                background: goalMet ? '#5c916b' : theme.ringProgress,
+              }}
+            />
+          </div>
+          <div className="mt-2 text-xs tabular-nums" style={{ color: '#786b60' }}>
+            {todayCount.toLocaleString()} / {dailyGoal.toLocaleString()} today ({goalPct}%)
+          </div>
+
+          <div className="mt-8 text-[11px] uppercase tracking-[0.22em]" style={{ color: '#5c5047' }}>
+            Tap anywhere to count
+          </div>
+        </button>
+      )}
 
       {/* Bottom subtle controls */}
       <div className="flex items-center justify-center gap-3 px-4 pb-6 pt-2 relative z-10">
